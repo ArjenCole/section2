@@ -103,7 +103,10 @@ def test_width_row_only_depends_on_element_category_and_pipe_category() -> None:
 
 def test_workwidth_follows_pipe_category_not_mat() -> None:
     """同一根球墨铸铁管，只改类别 → 面宽表行跟着换（材质名不变）。"""
-    widths = {"金属类管道": {600: 900}, "化学建材管道": {600: 300}}
+    widths = {
+        "金属类管道": [(0.0, 900.0)],
+        "化学建材管道": [(0.0, 300.0)],
+    }
     base = dict(
         category=1,
         con_found=True,
@@ -135,7 +138,7 @@ def test_snapshot_short_circuit_does_not_touch_atlas(monkeypatch) -> None:
         a=110,
         c1=120,
         c2=180,
-        widths={"金属类管道": {600: 800}},
+        widths={"金属类管道": [(0.0, 800.0)]},
         groove_width="WorkWidth",
     )
     at = resolve_atlas(query)
@@ -620,3 +623,61 @@ def test_foundation_dialog_save_rematches_candidates(project, qapp) -> None:
     # 就近选组生效：角度真的换到了新值那一组（参数值不再是旧角度的值）
     if row is not None:
         assert params[("基础厚", "mm")] != "" or row.c2 is None
+
+
+def test_width_at_dn_tiers() -> None:
+    """面宽按管径取档：最后一个 dn 下限 ≤ 管径的行；未命中退首行，空表回 0。"""
+    from app.services.atlas import width_at
+
+    rows = [(0, 400.0), (600, 600.0), (1000, 800.0)]
+    assert width_at(rows, 0) == 400.0  # 首档边界（含）
+    assert width_at(rows, 599) == 400.0
+    assert width_at(rows, 600) == 600.0  # 跨档
+    assert width_at(rows, 5000) == 800.0  # 末档即 +∞
+    assert width_at(rows, None) == 400.0  # 管径未知（不消费宽度的路径）→ 首行
+    # 管径落在首档之前（首档下限非 0 的数据）：退回首行（同围护做法选档语义）
+    assert width_at([(600, 600.0)], 300) == 600.0
+    # 空表：取 0 → 槽底宽回退公式推算
+    assert width_at([], 600) == 0.0
+    assert width_at(None, 600) == 0.0
+
+
+def test_encased_box_gallery_always_work_width() -> None:
+    """包封埋管 / 箱涵-管廊不分档、恒按工作面宽方式：单值取原则字段，groove_b 恒 0。
+
+    旧版行为空白：沟槽宽度表没有这两行，槽底宽恒按
+    断面宽 + 2×(壁厚 0 + 工作面加宽 100 + 工作面宽) 推算；v12 起该语义被
+    明确为“无论取值方式选哪种都按工作面宽方式”，工作面宽取原则单值字段。
+    """
+    query = AtlasQuery(
+        category=2,  # 包封埋管
+        pipes=[],
+        groove_width="B",  # 即使选沟槽宽度方式也不影响
+        encased_width=520.0,
+    )
+    at = resolve_atlas(query)
+    assert at.groove_b == 0.0  # 恒按工作面宽方式推算槽底宽
+    assert at.workwidth == 520.0
+    assert at.t == 0.0 and at.a == 100.0  # 包封固定参数
+
+    gallery = AtlasQuery(category=6, pipes=[], groove_width="B", box_gallery_width=1100.0)
+    at = resolve_atlas(gallery)
+    assert at.groove_b == 0.0
+    assert at.workwidth == 1100.0
+
+
+def test_width_tier_follows_pipe_dn() -> None:
+    """直埋管道按第一根管的管径（向百位取整）取档。"""
+    query = AtlasQuery(
+        category=1,
+        pipes=[PipeSpec(mat="Ⅱ级混凝土管", dn=600, cat="混凝土管-刚性接口")],
+        groove_width="WorkWidth",
+        widths={
+            "混凝土管-刚性接口": [(0, 400.0), (700, 900.0)],
+        },
+    )
+    assert resolve_atlas(query).workwidth == 400.0  # DN600 → 首档
+    query.pipes = [PipeSpec(mat="Ⅱ级混凝土管", dn=750, cat="混凝土管-刚性接口")]
+    assert resolve_atlas(query).workwidth == 900.0  # 750 → 800 档 → 900
+    # WorkWidth 方式下沟槽底宽恒 0（槽底宽按公式推算）
+    assert resolve_atlas(query).groove_b == 0.0

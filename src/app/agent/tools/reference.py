@@ -15,7 +15,10 @@ from app.core.models.models import PcpWidth
 
 
 def _width_tables(name: str | None) -> tuple[dict, dict]:
-    """取面宽原则的两张表（未指定名称时用第一条原则）。"""
+    """取面宽原则的两张管径档表（未指定名称时用第一条原则）。
+
+    结构 {类别: [(管径档下限 mm, 宽度 mm), …]}，行按管径升序。
+    """
     width = None
     session = orm.session()
     if name:
@@ -27,11 +30,14 @@ def _width_tables(name: str | None) -> tuple[dict, dict]:
     if width is None:
         return {}, {}
     session.expire(width)
-    work: dict[str, dict[int, float]] = {}
-    groove: dict[str, dict[int, float]] = {}
+    work: dict[str, list[tuple[int, float]]] = {}
+    groove: dict[str, list[tuple[int, float]]] = {}
     for item in width.items:
         target = work if item.kind == "work" else groove
-        target.setdefault(item.pipe_type, {})[item.dn] = item.width
+        target.setdefault(item.pipe_type, []).append((int(item.dn or 0), float(item.width or 0.0)))
+    for table in (work, groove):
+        for rows in table.values():
+            rows.sort(key=lambda pair: pair[0])
     return work, groove
 
 
@@ -78,6 +84,8 @@ def tool_resolve_atlas(arguments: dict) -> dict:
         size_b=float(size_b),
         widths=widths,
         groove_bs=groove_bs,
+        encased_width=float(arguments.get("encased_width") or 500.0),
+        box_gallery_width=float(arguments.get("box_gallery_width") or 1000.0),
         a=arguments.get("a", overrides.get("a")),
         c1=arguments.get("c1", overrides.get("c1")),
         c2=arguments.get("c2", overrides.get("c2")),
@@ -137,20 +145,23 @@ def tool_query_atlas_table(arguments: dict) -> dict:
 
 
 def tool_get_default_width_tables(arguments: dict) -> dict:
-    from app.services.atlas import default_width_tables
+    from app.services.atlas import default_special_widths, default_width_tables
 
     work, groove = default_width_tables()
+    encased, box_gallery = default_special_widths()
     return {
         "ok": True,
         "data": {
             "work": {
-                category: {str(dn): value for dn, value in sorted(values.items())}
-                for category, values in work.items()
+                category: [{"dn": dn, "width": value} for dn, value in sorted(rows)]
+                for category, rows in work.items()
             },
             "groove_b": {
-                category: {str(dn): value for dn, value in sorted(values.items())}
-                for category, values in groove.items()
+                category: [{"dn": dn, "width": value} for dn, value in sorted(rows)]
+                for category, rows in groove.items()
             },
+            "encased_width": encased,
+            "box_gallery_width": box_gallery,
             "unit": "mm",
         },
     }
@@ -272,6 +283,8 @@ def register(registry: ToolRegistry) -> None:
                 "width_mode": {"type": "string", "enum": ["WorkWidth", "B"]},
                 "width_principle": {"type": "string", "description": "面宽原则名（默认第一条）"},
                 "size_b": {"type": "number", "description": "断面宽 m（默认首管管径/1000）"},
+                "encased_width": {"type": "number", "description": "包封埋管工作面宽 mm（默认 500）"},
+                "box_gallery_width": {"type": "number", "description": "箱涵-管廊工作面宽 mm（默认 1000）"},
                 "a": {"type": "number"}, "c1": {"type": "number"}, "c2": {"type": "number"}},
              "required": ["category", "pipes"]},
             tool_resolve_atlas, read_only=True,
@@ -296,7 +309,7 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "get_default_width_tables", "读取工作面宽度/沟槽宽度默认矩阵（GB 50268-2008，mm）。只读。",
+            "get_default_width_tables", "读取工作面/沟槽宽度默认表（GB 50268 管径档整表矩阵，width 单位 mm）与包封/箱涵单值工作面宽。只读。",
             {"type": "object", "properties": {}},
             tool_get_default_width_tables, read_only=True,
         )

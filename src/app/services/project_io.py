@@ -1052,8 +1052,16 @@ def create_width(name: str = "新面宽原则") -> PcpWidth | None:
     session.add(width)
     orm.session().flush()
     seed_width_tables(session, width, *default_width_tables())
+    width.encased_width, width.box_gallery_width = _default_special_widths()
     commit()
     return width
+
+
+def _default_special_widths() -> tuple[float, float]:
+    """包封埋管 / 箱涵-管廊的默认工作面宽（见 services.atlas.default_special_widths）。"""
+    from app.services.atlas import default_special_widths
+
+    return default_special_widths()
 
 
 def create_foundation(name: str = "新地基原则") -> PcpFoundation | None:
@@ -1337,24 +1345,30 @@ def export_precipitation_spcp(precipitation_id: int, path: str | Path) -> Path:
 
 
 def export_width_spcp(width_id: int, path: str | Path) -> Path:
-    """导出面宽原则为 *.spcp（面宽独立成原则后的 XML；表格字段沿用旧版拼写）。"""
+    """导出面宽原则为 *.spcp（面宽独立成原则后的 XML；宽度表按管径档行列表）。"""
     width = orm.session().get(PcpWidth, width_id)
     if width is None:
         raise ProjectIoError("面宽原则不存在。")
     root = ET.Element(_SPCP_PW_ROOT)
     SubElement(root, "Name").text = width.name
     SubElement(root, "grooveWidth").text = width.groove_width
+    SubElement(root, "EncasedWidth").text = _number_text(width.encased_width or 0.0)
+    SubElement(root, "BoxGalleryWidth").text = _number_text(width.box_gallery_width or 0.0)
     for kind, tag in (("work", "WorkWidth"), ("groove_b", "GrooveB")):
         container = SubElement(root, tag)
-        tables: dict[str, dict[int, float]] = {}
+        tables: dict[str, list[tuple[int, float]]] = {}
         for row in width.items:
-            if row.kind != kind:
-                continue
-            tables.setdefault(row.pipe_type, {})[row.dn] = row.width
+            if row.kind != kind or row.pipe_type in ("包封埋管", "箱涵-管廊"):
+                continue  # 单值类别挂在原则字段上，不进表
+            tables.setdefault(row.pipe_type, []).append(
+                (int(row.dn or 0), float(row.width or 0.0))
+            )
         for pipe_type in sorted(tables):
             category_node = SubElement(container, pipe_type)
-            for dn in sorted(tables[pipe_type]):
-                SubElement(category_node, f"d{dn}").text = _number_text(tables[pipe_type][dn])
+            for dn, value in sorted(tables[pipe_type]):
+                row_node = SubElement(category_node, "Row")
+                row_node.set("DN", str(dn))
+                row_node.set("Width", _number_text(value))
     return _write_spcp(root, path)
 
 
@@ -1423,18 +1437,45 @@ def import_spcp(path: str | Path) -> tuple[str, str]:
         )
         session.add(width)
         session.flush()
+        # 单值字段：新节点显式读，旧文件的 包封埋管/箱涵-管廊 dn0 行迁出为字段
+        encased = _text_of(root, "EncasedWidth", "")
+        box_gallery = _text_of(root, "BoxGalleryWidth", "")
         for kind, tag in (("work", "WorkWidth"), ("groove_b", "GrooveB")):
             container = root.find(tag)
             if container is None:
                 continue
             for category_node in container:
-                for dn_node in category_node:
-                    dn_text = dn_node.tag.lstrip("d")
-                    try:
-                        dn = int(dn_text)
-                        value = float(dn_node.text or 0)
-                    except ValueError:
-                        continue
+                rows: list[tuple[int, float]] = []
+                legacy_values: dict[str, float] = {}
+                for node in category_node:
+                    if node.tag == "Row":
+                        try:
+                            rows.append(
+                                (
+                                    int(node.get("DN") or 0),
+                                    float(node.get("Width") or 0.0),
+                                )
+                            )
+                        except ValueError:
+                            continue
+                    else:
+                        dn_text = node.tag.lstrip("d")
+                        try:
+                            legacy_values[dn_text] = float(node.text or 0)
+                        except ValueError:
+                            continue
+                if category_node.tag in ("包封埋管", "箱涵-管廊"):
+                    # 旧版 spcp：单值类别行迁出为原则字段（首个非零宽度）
+                    value = next((v for _dn, v in sorted(legacy_values.items()) if v > 0), 0.0)
+                    if kind == "work" and value > 0:
+                        if category_node.tag == "包封埋管":
+                            encased = encased or _number_text(value)
+                        else:
+                            box_gallery = box_gallery or _number_text(value)
+                    continue
+                if not rows and legacy_values:
+                    rows = [(int(dn), value) for dn, value in sorted(legacy_values.items())]
+                for dn, value in sorted(rows):
                     session.add(
                         WidthItem(
                             width_id=width.id,
@@ -1445,6 +1486,10 @@ def import_spcp(path: str | Path) -> tuple[str, str]:
                             order_no=0,
                         )
                     )
+        if encased:
+            width.encased_width = float(encased)
+        if box_gallery:
+            width.box_gallery_width = float(box_gallery)
         commit()
         return "width", width.name
     raise ProjectIoError("不是有效的原则文件（无法识别的根元素）。")
@@ -1608,7 +1653,7 @@ def component_library():
 
 
 def default_width_tables():
-    """默认工作面 / 沟槽宽度表（GB 50268-2008，见 services.atlas）。"""
+    """默认工作面 / 沟槽宽度表（按管径分档整表矩阵，见 services.atlas.default_width_tables）。"""
     from app.services.atlas import default_width_tables as _load
 
     return _load()
@@ -1699,16 +1744,20 @@ def _last_level_id(session, work_id: int) -> int:
 
 
 def seed_width_tables(session, width: PcpWidth, work_widths: dict, groove_bs: dict) -> None:
-    """把工作面 / 沟槽宽度默认表写进面宽原则（旧版 DeepClone(mscInventory.WorkWidth/GrooveB)）。"""
+    """把工作面 / 沟槽宽度默认表写进面宽原则（管径档行列表，见 services.atlas.default_width_tables）。
+
+    单值类别（包封埋管 / 箱涵-管廊）不进表：由调用方按
+    :func:`app.services.atlas.default_special_widths` 写原则字段。
+    """
     for kind, table in (("work", work_widths), ("groove_b", groove_bs)):
-        for category_index, (category, values) in enumerate(table.items()):
-            for dn_index, (dn, value) in enumerate(sorted(values.items())):
+        for category_index, (category, rows) in enumerate(table.items()):
+            for dn_index, (dn, value) in enumerate(rows):
                 session.add(
                     WidthItem(
                         width_id=width.id,
                         pipe_type=category,
-                        dn=dn,
-                        width=value,
+                        dn=int(dn),
+                        width=float(value or 0.0),
                         kind=kind,
                         order_no=category_index * 100 + dn_index,
                     )

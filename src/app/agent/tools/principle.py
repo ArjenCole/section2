@@ -127,8 +127,13 @@ def tool_create_width_principle(arguments: dict) -> dict:
         raise ToolError("新建面宽原则失败：请确认已打开工程。")
     mode = arguments.get("mode")
     items = arguments.get("items")
-    if mode or items is not None:
-        call_edit(principle_edit.apply_width_items, width.id, mode, items)
+    special = {
+        key: arguments[key]
+        for key in ("encased_width", "box_gallery_width")
+        if arguments.get(key) is not None
+    }
+    if mode or items is not None or special:
+        call_edit(principle_edit.apply_width_items, width.id, mode, items, special or None)
     _notify(renamed=True)
     return {"ok": True, "data": width_dict(width)}
 
@@ -269,9 +274,14 @@ def tool_set_width_items(arguments: dict) -> dict:
     width = find_principle("width", arguments.get("name"))
     mode = arguments.get("mode")
     items = arguments.get("items")
-    if not mode and items is None:
-        raise ToolError("请提供 mode 或 items。")
-    call_edit(principle_edit.apply_width_items, width.id, mode, items)
+    special = {
+        key: arguments[key]
+        for key in ("encased_width", "box_gallery_width")
+        if arguments.get(key) is not None
+    }
+    if not mode and items is None and not special:
+        raise ToolError("请提供 mode、items 或 special（encased_width / box_gallery_width）。")
+    call_edit(principle_edit.apply_width_items, width.id, mode, items, special or None)
     _notify()
     return {"ok": True, "data": width_dict(width)}
 
@@ -371,7 +381,7 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "get_principle_detail", "读取原则完整详情（围护含做法/多级/止水；地基含换填与构件；降水含五井型；面宽含矩阵）。只读。",
+            "get_principle_detail", "读取原则完整详情（围护含做法/多级/止水；地基含换填与构件；降水含五井型；面宽含管径档宽度表与包封/箱涵单值工作面宽）。只读。",
             {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": _KINDS},
                 "name": {"type": "string"}}, "required": ["kind", "name"]},
@@ -519,19 +529,21 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "set_width_items", "设置面宽原则取值方式与矩阵条目（按 pipe_type+dn 增量替换）。写操作。",
+            "set_width_items", "设置面宽原则取值方式、宽度表条目（按 pipe_type+dn 增量替换，按管径分档）与包封/箱涵单值工作面宽。写操作。",
             {"type": "object", "properties": {
                 "name": {"type": "string"},
                 "mode": {"type": "string", "enum": ["WorkWidth", "B"]},
                 "items": {"type": "array", "items": {"type": "object"},
-                          "description": "[{pipe_type, dn, width}]，width 单位 mm"}},
+                          "description": "[{pipe_type, dn, width}]，dn=管径档下限 mm（四类管道），width 单位 mm"},
+                "encased_width": {"type": "number", "description": "包封埋管工作面宽 mm（不分档，恒按工作面宽方式）"},
+                "box_gallery_width": {"type": "number", "description": "箱涵-管廊工作面宽 mm（不分档，恒按工作面宽方式）"}},
              "required": ["name"]},
             tool_set_width_items,
         )
     )
     registry.register(
         Tool(
-            "reset_width_to_atlas", "把面宽原则恢复为图集默认宽度表。写操作。",
+            "reset_width_to_atlas", "把面宽原则恢复为默认（GB 50268 管径档整表矩阵 + 单值工作面宽）。写操作。",
             {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
             tool_reset_width_to_atlas,
         )

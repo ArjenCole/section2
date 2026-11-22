@@ -366,12 +366,19 @@ def precipitation_dict(precipitation: PcpPrecipitation) -> dict:
 
 
 def width_dict(width: PcpWidth) -> dict:
-    tables: dict[str, dict[str, dict[str, float]]] = {"work": {}, "groove_b": {}}
-    for item in width.items:
-        tables.setdefault(item.kind, {}).setdefault(item.pipe_type, {})[
-            str(item.dn)
-        ] = item.width
-    return {"name": width.name, "mode": width.groove_width, **tables}
+    """面宽原则 → AI 字典：宽度表按管径档行列表 + 单值工作面宽字段。"""
+    tables: dict[str, dict[str, list[dict[str, float]]]] = {"work": {}, "groove_b": {}}
+    for item in sorted(width.items, key=lambda row: (row.dn or 0, row.id)):
+        tables.setdefault(item.kind, {}).setdefault(item.pipe_type, []).append(
+            {"dn": int(item.dn or 0), "width": float(item.width or 0.0)}
+        )
+    return {
+        "name": width.name,
+        "mode": width.groove_width,
+        "encased_width": float(width.encased_width or 0.0),
+        "box_gallery_width": float(width.box_gallery_width or 0.0),
+        **tables,
+    }
 
 
 def principle_usage(kind: str, name: str) -> int:

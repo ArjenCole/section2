@@ -425,7 +425,7 @@ def test_width_dialog_cancel_discards_changes(qapp, project) -> None:
     """面宽原则编辑：取消后取值方式与宽度表编辑失效，确认才落库。"""
     from app.core.models import base as orm
     from app.core.models.models import WIDTH_KIND_WORK, WidthItem
-    from app.views.dialogs.principle_dialogs import WidthEditDialog, _WIDTH_CATEGORY_ORDER
+    from app.views.dialogs.principle_dialogs import WidthEditDialog, _WIDTH_DN_CATEGORIES
 
     from sqlalchemy import select
 
@@ -443,8 +443,12 @@ def test_width_dialog_cancel_discards_changes(qapp, project) -> None:
 
     confirmed = WidthEditDialog(width.id)
     try:
-        category = _WIDTH_CATEGORY_ORDER[0]
-        confirmed._tables[WIDTH_KIND_WORK].item(0, 1).setText("123")  # DN0 格
+        category = _WIDTH_DN_CATEGORIES[0]
+        table = confirmed._tables[WIDTH_KIND_WORK][0][0]
+        row_dn600 = next(
+            row for row in range(table.rowCount()) if table.item(row, 0).text() == "600"
+        )
+        table.item(row_dn600, confirmed._COL_WIDTH).setText("123")  # DN600 档宽度格
         confirmed._confirm()
         orm.session().expire(width)
         hit = (
@@ -454,7 +458,7 @@ def test_width_dialog_cancel_discards_changes(qapp, project) -> None:
                     WidthItem.width_id == width.id,
                     WidthItem.kind == WIDTH_KIND_WORK,
                     WidthItem.pipe_type == category,
-                    WidthItem.dn == 0,
+                    WidthItem.dn == 600,
                 )
             )
             .first()
@@ -495,15 +499,15 @@ def test_width_dialog_mode_is_segmented_control(qapp, project) -> None:
         # 当前口径的表可见，另一张表整页隐藏（不并列展示）
         dialog._mode_group.button(0).click()
         assert dialog._stack.currentIndex() == 0
-        assert dialog._tables[WIDTH_KIND_WORK].isVisible()
-        assert not dialog._tables[WIDTH_KIND_GROOVE_B].isVisible()
+        assert dialog._tables[WIDTH_KIND_WORK][0][0].isVisible()
+        assert not dialog._tables[WIDTH_KIND_GROOVE_B][0][0].isVisible()
         assert "工作面加宽" in hint.text()
 
         dialog._mode_group.button(1).click()
         assert dialog._stack.currentIndex() == 1
-        assert dialog._tables[WIDTH_KIND_GROOVE_B].isVisible()
-        assert not dialog._tables[WIDTH_KIND_WORK].isVisible()
-        assert "直接取沟槽宽度表值" in hint.text()
+        assert dialog._tables[WIDTH_KIND_GROOVE_B][0][0].isVisible()
+        assert not dialog._tables[WIDTH_KIND_WORK][0][0].isVisible()
+        assert "直接取沟槽宽度表" in hint.text()
         assert width.groove_width == GROOVE_WIDTH_B  # 只写会话，确认才落库
         # 互斥：选中一段时另一段自动取消
         assert not dialog._mode_group.button(0).isChecked()
@@ -757,3 +761,114 @@ def test_precipitation_dialog_describe_follows_excavation_panel(qapp, project) -
         assert pp.cover_h == 50.0
     finally:
         dialog.close()
+
+
+def test_width_dialog_special_single_value_boxes(qapp, project) -> None:
+    """包封埋管 / 箱涵-管廊恒按工作面宽方式：单值文本框在堆叠页之外、不随计算方式变化。"""
+    from app.core.models import base as orm
+    from app.core.models.models import GROOVE_WIDTH_B
+    from PySide6.QtWidgets import QGroupBox
+
+    from app.views.dialogs.principle_dialogs import WidthEditDialog
+
+    width = project_io.width_principles()[0]
+    dialog = WidthEditDialog(width.id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        box = next(b for b in dialog.findChildren(QGroupBox) if "包封埋管" in b.title())
+        # 文本框面板在堆叠页之外（不是当前口径页的子控件），与分段控件同层级
+        assert box.parentWidget() is not dialog._stack.currentWidget()
+        assert dialog._encased_edit.text() == "500"
+        assert dialog._box_gallery_edit.text() == "1000"
+        # 切到沟槽宽度方式：文本框原样保留（口径不影响这两种构件）
+        dialog._mode_group.button(1).click()
+        assert dialog._encased_edit.text() == "500"
+        dialog._encased_edit.setText("520")
+        dialog._box_gallery_edit.setText("1100")
+        dialog._confirm()
+        orm.session().expire(width)
+        assert width.encased_width == 520 and width.box_gallery_width == 1100
+        assert width.groove_width == GROOVE_WIDTH_B
+    finally:
+        dialog.close()
+
+
+def test_width_dialog_dn_tier_rows(qapp, project) -> None:
+    """管径档表：默认按 GB 50268 数值压缩成管径范围档（刚性接口 4 档）；
+    + 加档取末行 +100、范围列自下一行推算、至少保留一档。"""
+    from app.core.models import base as orm
+    from app.core.models.models import WIDTH_KIND_WORK, WidthItem
+    from sqlalchemy import select
+
+    from app.views.dialogs.principle_dialogs import WidthEditDialog, _WIDTH_DN_CATEGORIES
+
+    width = project_io.width_principles()[0]
+    dialog = WidthEditDialog(width.id)
+    try:
+        table = dialog._tables[WIDTH_KIND_WORK][0][0]
+        # 默认档 = GB 50268 相邻等值档合并：0~600→400、600~1100→500、
+        # 1100~1600→600、1600 以上→900
+        assert table.rowCount() == 4
+        assert [table.item(row, dialog._COL_DN).text() for row in range(4)] == [
+            "0",
+            "600",
+            "1100",
+            "1600",
+        ]
+        assert [table.item(row, dialog._COL_RANGE).text() for row in range(4)] == [
+            "600",
+            "1100",
+            "1600",
+            "+∞",
+        ]
+        assert [table.item(row, dialog._COL_WIDTH).text() for row in range(4)] == [
+            "400",
+            "500",
+            "600",
+            "900",
+        ]
+
+        # 加档：管径 = 1600 + 100，范围列随之更新
+        dialog._add_depth_row(table)
+        assert table.rowCount() == 5
+        assert table.item(4, dialog._COL_DN).text() == "1700"
+        assert table.item(4, dialog._COL_RANGE).text() == "+∞"
+
+        # 首行管径只读
+        from PySide6.QtCore import Qt
+
+        assert not table.item(0, dialog._COL_DN).flags() & Qt.ItemFlag.ItemIsEditable
+
+        # 改 DN600 档宽度并确认 → 落库
+        table.item(1, dialog._COL_WIDTH).setText("560")
+        dialog._confirm()
+        orm.session().expire(width)
+        row = (
+            orm.session()
+            .scalars(
+                select(WidthItem).where(
+                    WidthItem.width_id == width.id,
+                    WidthItem.kind == WIDTH_KIND_WORK,
+                    WidthItem.pipe_type == _WIDTH_DN_CATEGORIES[0],
+                    WidthItem.dn == 600,
+                )
+            )
+            .first()
+        )
+        assert row is not None and row.width == 560
+    finally:
+        dialog.close()
+
+    # 重开：删档后首行管径归 0（首行恒 0 的表语义）；至少保留一档
+    dialog = WidthEditDialog(width.id)
+    try:
+        table = dialog._tables[WIDTH_KIND_WORK][0][0]
+        assert table.rowCount() == 4
+        dialog._delete_depth_row(table, 0)
+        assert table.rowCount() == 3
+        # 原第二档（DN600）变成首行：管径归 0、范围 = 1100
+        assert table.item(0, dialog._COL_DN).text() == "0"
+        assert table.item(0, dialog._COL_RANGE).text() == "1100"
+    finally:
+        dialog.reject()

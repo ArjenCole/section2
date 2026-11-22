@@ -487,23 +487,6 @@ def _dedupe(items: list[str]) -> list[str]:
     return result
 
 
-def _seed_widths(session, width, table: dict[str, dict[int, float]], kind: str) -> None:
-    from app.core.models.models import WidthItem
-
-    for category_index, (category, values) in enumerate(table.items()):
-        for dn_index, (dn, value) in enumerate(sorted(values.items())):
-            session.add(
-                WidthItem(
-                    width_id=width.id,
-                    pipe_type=category,
-                    dn=dn,
-                    width=value,
-                    kind=kind,
-                    order_no=category_index * 100 + dn_index,
-                )
-            )
-
-
 def write_legacy_enclosure(session, legacy_pe: _LegacyEnclosure, library, report: MigrationReport | None = None,
                            order_no: int = 0):
     """把旧版围护原则（mcPcpEnclosure 解析结果）写入当前会话并返回。
@@ -553,17 +536,15 @@ def write_legacy_enclosure(session, legacy_pe: _LegacyEnclosure, library, report
     width = PcpWidth(name=legacy_pe.name, groove_width=legacy_pe.groove_width, order_no=order_no)
     session.add(width)
     session.flush()
-    if legacy_pe.widths or legacy_pe.groove_bs:
-        _seed_widths(session, width, legacy_pe.widths, "work")
-        _seed_widths(session, width, legacy_pe.groove_bs, "groove_b")
-    else:
-        # 新版围护导出已不含宽度数据（旧版 1.0 文件必有）：按新建面宽原则的
-        # 同一默认表补齐，保证原则开箱可用
-        from app.services.project_io import default_width_tables
+    # 旧版面宽数据放弃不用（v12 起宽度表按管径档行重建、包封埋管 / 箱涵-管廊
+    # 改挂原则单值字段，口径与 1.0 不再逐档对应），统一按新版本默认值重置，
+    # 保证原则开箱可用
+    from app.services.atlas import default_special_widths, default_width_tables
+    from app.services.project_io import seed_width_tables
 
-        _seed_widths(session, width, default_width_tables()[0], "work")
-        _seed_widths(session, width, default_width_tables()[1], "groove_b")
-        report.defaults.append(f"围护原则“{legacy_pe.name}”的宽度表为空，已按默认表补齐。")
+    seed_width_tables(session, width, *default_width_tables())
+    width.encased_width, width.box_gallery_width = default_special_widths()
+    report.defaults.append(f"围护原则“{legacy_pe.name}”的面宽数据已按新版本默认值重置。")
     works = legacy_pe.works or [
         _LegacyWork(min_depth=0.0, cpnt_cat=library.names("Ei")[0] if library.names("Ei") else "放坡")
     ]

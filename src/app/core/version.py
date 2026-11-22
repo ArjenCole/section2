@@ -68,7 +68,13 @@ SCHEMA_VERSION = 1
 #: 支撑勾选、挖填/基础取侧）与合槽编组（groups + element.group），
 #: 全部字段可缺省，旧文件读入即默认值；构件公式键统一为 F 类
 #: （旧 Z 键在读取时按顺序转写为下一个空闲 F 键）。
-STN_FILE_VERSION = 2
+#: v3（未发布的中间结构，已废弃）：面宽表按埋深分档——读取时丢弃深度档行、
+#: 按默认表整表补齐。
+#: v4：面宽表按管径分档（tables[kind][pipe_type] 为 [{"dn","width"}] 行列表，
+#: v2 的 {"dn": width} dict 读取时无损转行）；包封埋管 / 箱涵-管廊不再进表，
+#: 改挂原则单值字段 encased_width / box_gallery_width（恒按工作面宽方式参与
+#: 槽底宽推算，v2/v3 的对应表行读取时迁出为字段值）。
+STN_FILE_VERSION = 4
 
 #: 新版工程文件：1.0 风格的 XML 头（供 1.0 软件识别“高版本文件”并提醒）
 #: + CDATA 包裹的 JSON 数据体（services/stn_format.py）。

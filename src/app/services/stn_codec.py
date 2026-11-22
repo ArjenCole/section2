@@ -337,14 +337,62 @@ def _dump_precipitation(item: PcpPrecipitation) -> dict:
     }
 
 
+#: 断面由构件自身决定、不分档的宽度表类别：v4 起不再进宽度表，
+#: 挂在 PcpWidth 的 encased_width / box_gallery_width 单值字段上
+SINGLE_VALUE_WIDTH_TYPES = ("包封埋管", "箱涵-管廊")
+
+
+def _width_rows(rows) -> list[tuple[int, float]]:
+    """宽度表某类别的行 → [(管径下限 mm, 宽度 mm)]（按管径升序）。
+
+    * v4 列表 ``[{"dn", "width"}]``：直读；
+    * v2 旧 dict ``{"dn": width}``：无损转行列表；
+    * v3 未发布中间结构 ``[{"min_depth", "width"}]``（按埋深分档）：无法对应
+      管径，丢弃（打开后按默认表补齐，见 _load_width）。
+    """
+    if isinstance(rows, dict):
+        out: list[tuple[int, float]] = []
+        for dn_text, value in rows.items():
+            try:
+                out.append((int(str(dn_text)), float(value or 0.0)))
+            except (TypeError, ValueError):
+                continue
+        out.sort(key=lambda pair: pair[0])
+        return out
+    out = []
+    for row in rows or ():
+        if not isinstance(row, dict) or row.get("dn") is None:
+            continue  # v3 深度档行（无 dn 键）丢弃
+        try:
+            out.append((int(row.get("dn")), float(row.get("width") or 0.0)))
+        except (TypeError, ValueError):
+            continue
+    out.sort(key=lambda pair: pair[0])
+    return out
+
+
+def _scalar_from_rows(rows) -> float:
+    """旧数据单值类别的取值：首个非零宽度（v2 恒只有 dn0 一档有值）。"""
+    for _key, value in _width_rows(rows):
+        if value > 0:
+            return value
+    return 0.0
+
+
 def _dump_width(item: PcpWidth) -> dict:
-    tables: dict[str, dict[str, dict[str, float]]] = {"work": {}, "groove_b": {}}
-    for row in sorted(item.items, key=lambda entry: (entry.order_no, entry.id)):
+    tables: dict[str, dict[str, list[dict[str, float]]]] = {"work": {}, "groove_b": {}}
+    for row in sorted(item.items, key=lambda entry: (entry.dn or 0, entry.order_no, entry.id)):
         kind = row.kind if row.kind in tables else "work"
-        tables[kind].setdefault(row.pipe_type or "", {})[str(row.dn)] = float(row.width or 0.0)
+        if row.pipe_type in SINGLE_VALUE_WIDTH_TYPES:
+            continue  # 单值类别挂在原则字段上（v4）
+        tables[kind].setdefault(row.pipe_type or "", []).append(
+            {"dn": int(row.dn or 0), "width": float(row.width or 0.0)}
+        )
     return {
         "name": item.name or "",
         "groove_width": item.groove_width or "",
+        "encased_width": float(item.encased_width or 0.0),
+        "box_gallery_width": float(item.box_gallery_width or 0.0),
         "tables": tables,
     }
 
@@ -721,6 +769,8 @@ def _load_foundation(session, data: dict, *, order_no: int, legacy_pe: dict | No
 
 
 def _load_width(session, data: dict, *, order_no: int) -> None:
+    from app.services.atlas import default_special_widths, default_width_tables
+
     width = PcpWidth(
         name=data.get("name") or "新面宽原则",
         groove_width=data.get("groove_width") or "WorkWidth",
@@ -729,13 +779,19 @@ def _load_width(session, data: dict, *, order_no: int) -> None:
     session.add(width)
     tables = data.get("tables") or {}
     row_no = 0
+    pipeline_rows = 0
     for kind in ("work", "groove_b"):
-        for pipe_type, values in (tables.get(kind) or {}).items():
-            for dn_text, value in values.items():
-                try:
-                    dn = int(dn_text)
-                except (TypeError, ValueError):
-                    continue
+        for pipe_type, rows in (tables.get(kind) or {}).items():
+            if pipe_type in SINGLE_VALUE_WIDTH_TYPES:
+                # v2/v3 旧数据：单值类别挂在原则上（取首个非零宽度，work 口径）
+                if kind == "work":
+                    value = _scalar_from_rows(rows)
+                    if pipe_type == "包封埋管" and value > 0:
+                        width.encased_width = value
+                    if pipe_type == "箱涵-管廊" and value > 0:
+                        width.box_gallery_width = value
+                continue
+            for dn, value in _width_rows(rows):
                 width.items.append(
                     WidthItem(
                         pipe_type=pipe_type,
@@ -746,6 +802,34 @@ def _load_width(session, data: dict, *, order_no: int) -> None:
                     )
                 )
                 row_no += 1
+                pipeline_rows += 1
+    # 单值字段：v4 显式键优先，否则沿用上面从旧行迁出的值（模型默认兜底）
+    if data.get("encased_width") is not None:
+        width.encased_width = float(data.get("encased_width") or 0.0)
+    if data.get("box_gallery_width") is not None:
+        width.box_gallery_width = float(data.get("box_gallery_width") or 0.0)
+    if pipeline_rows == 0:
+        # v3 未发布中间结构（按埋深分档）的管道行已全部丢弃：按默认表整表补齐，
+        # 保证原则开箱可用（单值字段保持上面迁出值 / 默认）
+        work, groove = default_width_tables()
+        for kind, table in (("work", work), ("groove_b", groove)):
+            for category, rows in table.items():
+                for dn, value in rows:
+                    width.items.append(
+                        WidthItem(
+                            pipe_type=category,
+                            dn=dn,
+                            width=value,
+                            kind=kind,
+                            order_no=row_no,
+                        )
+                    )
+                    row_no += 1
+        default_encased, default_box = default_special_widths()
+        if not width.encased_width:
+            width.encased_width = default_encased
+        if not width.box_gallery_width:
+            width.box_gallery_width = default_box
 
 
 def _load_element(data: dict, *, order_no: int) -> Element:

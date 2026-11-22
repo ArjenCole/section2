@@ -8,7 +8,9 @@
   mscInventory.LoadCpnti：Ei(围护)/WSi(止水)/Fi(地基) 三页，每个构件两行
   （discribe=显示名 / value=公式值），参数键 A~Z、FA~FZ；
 * **宽度默认表** ``GB 50268-2008.xlsx`` 的 WorkWidth / GrooveB 两页 —— 新建
-  围护原则时的初始工作面宽度 / 沟槽宽度表。
+  面宽原则时的初始宽度表（四类管道按 1.0 从规范提取的数值压缩成管径
+  范围档）；包封埋管 / 箱涵-管廊不进表，取两页 dn0 档值作为
+  原则单值字段（恒按工作面宽方式参与槽底宽推算）。
 
 与旧版的两处偏差（均为修正旧版缺陷，默认取值模式下结果不变，见各处注释）：
 ``GetWidthOrB`` 旧版恒读 WorkWidth 表（GrooveB 形同虚设）且把 mm 当 m 用。
@@ -26,6 +28,7 @@ from app.core.models.models import (
     CATEGORY_BOX_CULVERT,
     CATEGORY_ENCASED,
     CATEGORY_GALLERY,
+    GROOVE_WIDTH_B,
 )
 from app.core.paths import atlas_dir, resources_dir
 from app.core.pipe_category import CONCRETE_PIPE_CATEGORIES
@@ -151,8 +154,14 @@ class AtlasQuery:
     #: 沟槽宽度取值方式：WorkWidth（按断面推算）/ B（用沟槽宽度表）
     groove_width: str = "WorkWidth"
     size_b: float = 0.0  # 断面宽 m
-    widths: dict[str, dict[int, float]] = field(default_factory=dict)
-    groove_bs: dict[str, dict[int, float]] = field(default_factory=dict)
+    #: 工作面宽度表：{类别: [(管径档下限 mm, 宽度 mm), …]}，行按管径升序
+    widths: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
+    #: 沟槽宽度表：同 widths 结构（值 = 槽底宽 mm）
+    groove_bs: dict[str, list[tuple[int, float]]] = field(default_factory=dict)
+    #: 包封埋管工作面宽 mm（单值，恒按工作面宽方式参与槽底宽推算）
+    encased_width: float = 500.0
+    #: 箱涵-管廊工作面宽 mm（单值，恒按工作面宽方式参与槽底宽推算）
+    box_gallery_width: float = 1000.0
     a: float | None = None
     c1: float | None = None
     c2: float | None = None
@@ -350,37 +359,57 @@ def catalog() -> AtlasCatalog:
     return _CATALOG
 
 
-def _width_of(table: dict[str, dict[int, float]], category: str, size_b: float) -> float:
-    """旧版 GetWidthOrB：断面宽折算成 mm 后向百位取整查表（返回 mm）。
+def width_at(rows: list[tuple[int, float]] | None, key: float | None) -> float:
+    """按档位取值（mm）：最后一个 ``下限 ≤ key`` 的行值。
 
-    超出 0~3000 的管径按边界取值（旧版会直接 KeyError）。
+    行的下限 = 管径档位（mm）。key 落在首档之前时退回首行、没有行时取 0
+    （槽底宽回退公式推算），语义与围护做法选档（``engine.choice_work``）一致；
+    ``key`` 为 None 时取首行兜底。
     """
-    return _width_of_dn(table, category, size_b * 1000.0)
-
-
-def _width_of_dn(table: dict[str, dict[int, float]], category: str, dn_mm: float) -> float:
-    """按管径（mm，向百位取整）查宽度表；超出 0~3000 按边界取值。"""
-    dn = int(round(float(dn_mm) / 100.0) * 100)
-    dn = max(0, min(3000, dn))
-    return table.get(category, {}).get(dn, 0.0)
+    rows = rows or []
+    if not rows:
+        return 0.0
+    chosen = rows[0][1]
+    if key is None:
+        return chosen
+    for lower, value in rows:
+        if lower <= key:
+            chosen = value
+        else:
+            break
+    return chosen
 
 
 def _width_pair(query: AtlasQuery) -> tuple[float, float]:
     """(工作面宽度 mm, 沟槽底宽 m)：行由构件类别 + 管材类别决定。
 
-    直埋管道取第一根管的管材类别与管径（这是唯一读管材类别的构件）；
-    包封埋管 / 箱涵 / 管廊按构件类别固定取对应行、管径按 0（旧版语义）。
+    直埋管道取第一根管的管材类别选行、按管径（向百位取整）取档；
+    包封埋管 / 箱涵 / 管廊不分档：无论取值方式，槽底宽都按 断面宽 +
+    2×(壁厚 0 + 工作面加宽 + 工作面宽) 推算（groove_b 恒 0），工作面宽取
+    原则单值字段（``encased_width`` / ``box_gallery_width``）。
 
-    注意：工作面 / 沟槽宽度表本身按 **公称直径 DN** 分档，这里 DN 只作查表键；
-    几何计算（槽底宽、基础宽、断面）仍用 oD / iD，见 ``atlas_dims``。
+    注意：工作面 / 沟槽宽度表按**管径**分档；几何计算（槽底宽、基础宽、
+    断面）仍用 oD / iD，见 ``atlas_dims``。
     """
     from app.core.pipe_category import width_dn_for, width_row_for
 
+    if query.category in (CATEGORY_ENCASED, CATEGORY_BOX_CULVERT, CATEGORY_GALLERY):
+        scalar = (
+            query.encased_width
+            if query.category == CATEGORY_ENCASED
+            else query.box_gallery_width
+        )
+        return scalar, 0.0
     pipe = query.pipes[0] if query.pipes else None
     row = width_row_for(query.category, pipe.resolved_category() if pipe else "")
     dn = width_dn_for(query.category, pipe.dn if pipe else 0)
-    workwidth = _width_of_dn(query.widths, row, dn)
-    groove_b = 0.0 if query.groove_width == "WorkWidth" else _width_of_dn(query.groove_bs, row, dn) / 1000.0
+    key = _dn_key(dn)
+    workwidth = width_at(query.widths.get(row), key)
+    groove_b = (
+        0.0
+        if query.groove_width == "WorkWidth"
+        else width_at(query.groove_bs.get(row), key) / 1000.0
+    )
     return workwidth, groove_b
 
 
@@ -499,8 +528,8 @@ def resolve_atlas(query: AtlasQuery) -> AtlasParam:
                     else cat.find_nearest_angle(0, dn_text, angle, level)
                 )
             od, inner, t, a, c1, c2, q, direct = cat.read(row, 0, level)
-            workwidth = _width_of_dn(query.widths, pipe_cat, query.pipes[0].dn)
-            groove_b = _groove_b_dn(query, pipe_cat, query.pipes[0].dn)
+            workwidth = width_at(query.widths.get(pipe_cat), _dn_key(query.pipes[0].dn))
+            groove_b = _groove_b(query, pipe_cat, query.pipes[0].dn)
         elif is_con_pipe:
             # 砂基础：06MS201-1 页8~11 是非预应力（90/120/150/180°），
             # 页12~14 是预应力（90/120/180°，**没有 150°**）
@@ -516,7 +545,7 @@ def resolve_atlas(query: AtlasQuery) -> AtlasParam:
                 cat.find(1, dn_text, tmp_angle, tmp_level), 1, tmp_level
             )
             workwidth = 0.0
-            groove_b = _groove_b_dn(query, pipe_cat, query.pipes[0].dn)
+            groove_b = _groove_b(query, pipe_cat, query.pipes[0].dn)
         else:
             # 非混凝土：管材类别决定面宽表行（用户可改），材质文字只用于在本
             # 表内细分级别（HDPE / PVC / PE / 球墨 K9 / 焊接 1.6MPa …）。
@@ -586,8 +615,8 @@ def resolve_atlas(query: AtlasQuery) -> AtlasParam:
                     cat.find(9, dn_text, angle, tmp_level), 9, tmp_level
                 )
             width_dn = query.pipes[0].dn if query.pipes else 0
-            workwidth = _width_of_dn(query.widths, width_category, width_dn)
-            groove_b = _groove_b_dn(query, width_category, width_dn)
+            workwidth = width_at(query.widths.get(width_category), _dn_key(width_dn))
+            groove_b = _groove_b(query, width_category, width_dn)
 
     if query.groove_width == "WorkWidth":
         groove_b = 0.0
@@ -642,19 +671,21 @@ def _apply_overrides(query: AtlasQuery, at: AtlasParam) -> AtlasParam:
     )
 
 
-def _groove_b(query: AtlasQuery, category: str, size_b: float) -> float:
-    """沟槽底宽（m），按断面宽折算管径查表（兼容旧调用）。"""
-    return _groove_b_dn(query, category, size_b * 1000.0)
+def _dn_key(dn_mm: float) -> int:
+    """管径 → 宽度表取档键：向百位取整并钳到 0~3000（旧版 GetWidthOrB 语义）。"""
+    return max(0, min(3000, int(round(float(dn_mm) / 100.0) * 100)))
 
 
-def _groove_b_dn(query: AtlasQuery, category: str, dn_mm: float) -> float:
-    """沟槽底宽（m），按管径 mm 查 GrooveB 表。
+def _groove_b(query: AtlasQuery, category: str, dn_mm: float) -> float:
+    """沟槽底宽（m）：B 方式下按管径取档查 GrooveB 表，WorkWidth 方式恒 0。
 
     旧版 GetWidthOrB 恒读 WorkWidth 表且未除以 1000（把 mm 当 m 用），
     “沟槽宽度表”形同虚设；这里按字面语义查 GrooveB 表并换算成 m。
     默认模式（WorkWidth）下旧版直接置 0，两者一致。
     """
-    return _width_of_dn(query.groove_bs, category, dn_mm) / 1000.0
+    if query.groove_width != GROOVE_WIDTH_B:
+        return 0.0
+    return width_at(query.groove_bs.get(category), _dn_key(dn_mm)) / 1000.0
 
 
 # --------------------------------------------------------------------------- #
@@ -735,8 +766,60 @@ def component_library() -> ComponentLibrary:
     return _LIBRARY
 
 
-def default_width_tables() -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]]]:
-    """读 GB 50268-2008.xlsx 的 WorkWidth / GrooveB 两页（值单位 mm）。"""
+def default_width_tables() -> tuple[dict[str, list[tuple[int, float]]], dict[str, list[tuple[int, float]]]]:
+    """读 GB 50268-2008.xlsx 的 WorkWidth / GrooveB 两页（1.0 从规范提取的数值）。
+
+    返回 (工作面宽度表, 沟槽宽度表)，结构 {类别: [(管径档下限 mm, 宽度 mm), …]}，
+    只取四类管道（混凝土管-刚性/柔性接口、金属类、化学建材），并按**管径范围**
+    压缩成档（宽度相同的相邻百位档合并成一行，围护做法表同款的编辑方式），
+    例如刚性接口工作面宽默认 4 档：0~600→400、600~1100→500、1100~1600→600、
+    1600 以上→900。包封埋管 / 箱涵-管廊不进表——它们不分档，默认值见
+    :func:`default_special_widths`。
+    """
+    raw_work, raw_groove = _read_default_width_sheets()
+    keep = _WIDTH_TABLE_CATEGORIES
+    work = {name: _condense_dn_rows(raw_work.get(name, {})) for name in keep}
+    groove = {}
+    for name in keep:
+        # 沟槽宽度（= 管外径 + 2×工作面宽）随管径逐档变化，没有天然的等值区间：
+        # 档位沿用工作面宽度的规范分档，取各档下限的沟槽宽度作起始值，
+        # 用户按自己的设计口径改值
+        work_rows = work[name]
+        groove[name] = [
+            (dn, raw_groove.get(name, {}).get(dn, 0.0)) for dn, _width in work_rows
+        ]
+    return work, groove
+
+
+def default_special_widths() -> tuple[float, float]:
+    """包封埋管 / 箱涵-管廊的默认工作面宽 mm（两页 dn0 档值，缺省 500 / 1000）。"""
+    raw_work, _raw_groove = _read_default_width_sheets()
+    encased = raw_work.get("包封埋管", {}).get(0, 500.0)
+    box_gallery = raw_work.get("箱涵-管廊", {}).get(0, 1000.0)
+    return float(encased or 500.0), float(box_gallery or 1000.0)
+
+
+#: 宽度默认表保留的类别（四类管道；包封埋管 / 箱涵-管廊走原则单值字段）
+_WIDTH_TABLE_CATEGORIES = (
+    "混凝土管-刚性接口",
+    "混凝土管-柔性接口",
+    "金属类管道",
+    "化学建材管道",
+)
+
+
+def _condense_dn_rows(values: dict[int, float]) -> list[tuple[int, float]]:
+    """{dn: 宽度} → 管径范围档行：宽度相同的相邻百位档合并，行 = (范围下限, 宽度)。"""
+    out: list[tuple[int, float]] = []
+    for dn in sorted(values):
+        width = float(values[dn])
+        if not out or out[-1][1] != width:
+            out.append((dn, width))
+    return out
+
+
+def _read_default_width_sheets() -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]]]:
+    """GB 50268-2008.xlsx 的 WorkWidth / GrooveB 两页原始矩阵（{类别: {dn: 宽度}}）。"""
     work: dict[str, dict[int, float]] = {}
     groove: dict[str, dict[int, float]] = {}
     path = atlas_dir() / "GB 50268-2008.xlsx"
@@ -744,6 +827,8 @@ def default_width_tables() -> tuple[dict[str, dict[int, float]], dict[str, dict[
         workbook = openpyxl.load_workbook(path, data_only=True, read_only=True)
         try:
             for sheet, target in (("WorkWidth", work), ("GrooveB", groove)):
+                if sheet not in workbook.sheetnames:
+                    continue
                 worksheet = workbook[sheet]
                 rows = list(worksheet.iter_rows(values_only=True))
                 if len(rows) < 2:

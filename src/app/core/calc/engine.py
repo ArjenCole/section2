@@ -58,7 +58,14 @@ from app.core.calc.measures import (
     groove_b_width,
 )
 from app.services import atlas as atlas_service
-from app.services.atlas import C2_ZERO_CATEGORIES, AtlasParam, AtlasQuery, PipeSpec, resolve_atlas
+from app.services.atlas import (
+    C2_ZERO_CATEGORIES,
+    AtlasParam,
+    AtlasQuery,
+    PipeSpec,
+    resolve_atlas,
+    width_at,
+)
 from app.core.calc import foundation, groove, precipitation
 from app.core.calc.tracer import (
     Dim,
@@ -389,6 +396,11 @@ def build_atlas_query(info: ElementInput, pf: PcpFoundation, pw: PcpWidth | None
         value = params.get(key)
         return value if value is not None else None
 
+    encased, box_gallery = (
+        (float(pw.encased_width), float(pw.box_gallery_width))
+        if pw is not None
+        else atlas_service.default_special_widths()
+    )
     return AtlasQuery(
         category=info.category,
         pipes=list(info.pipes),
@@ -398,14 +410,22 @@ def build_atlas_query(info: ElementInput, pf: PcpFoundation, pw: PcpWidth | None
         size_b=info.size_b,
         widths=widths,
         groove_bs=groove_bs,
+        encased_width=encased,
+        box_gallery_width=box_gallery,
         a=_override(PARAM_A_NAME),
         c1=_override(PARAM_C1_NAME),
         c2=_override(PARAM_C2_NAME),
     )
 
 
-def _width_tables(pw: PcpWidth | None) -> tuple[dict[str, dict[int, float]], dict[str, dict[int, float]]]:
-    """面宽原则 → 两张查找表；同一 session 内缓存，避免每次查图集都遍历 ORM 行。"""
+def _width_tables(
+    pw: PcpWidth | None,
+) -> tuple[dict[str, list[tuple[int, float]]], dict[str, list[tuple[int, float]]]]:
+    """面宽原则 → 两张管径档查找表（{类别: [(管径下限 mm, 宽度 mm), …]}）。
+
+    同一 session 内缓存，避免每次查图集都遍历 ORM 行；行按管径升序，
+    供 :func:`atlas.width_at` 顺序取档。
+    """
     from sqlalchemy.orm import object_session
 
     session = object_session(pw) if pw is not None else None
@@ -414,11 +434,14 @@ def _width_tables(pw: PcpWidth | None) -> tuple[dict[str, dict[int, float]], dic
     if cache_key in cache:
         return cache[cache_key]
 
-    widths: dict[str, dict[int, float]] = {}
-    groove_bs: dict[str, dict[int, float]] = {}
+    widths: dict[str, list[tuple[int, float]]] = {}
+    groove_bs: dict[str, list[tuple[int, float]]] = {}
     for row in pw.items if pw is not None else ():
         table = widths if row.kind == "work" else groove_bs
-        table.setdefault(row.pipe_type, {})[int(row.dn)] = row.width
+        table.setdefault(row.pipe_type, []).append((int(row.dn or 0), float(row.width or 0.0)))
+    for table in (widths, groove_bs):
+        for rows in table.values():
+            rows.sort(key=lambda pair: pair[0])
     if not widths:
         widths, groove_bs2 = atlas_service.default_width_tables()
         if not groove_bs:
@@ -476,8 +499,8 @@ def workwidth_of(pw: PcpWidth | None, info: ElementInput) -> float:
     """按面宽原则 pw 的工作面宽度表查 info 首根管的工作面宽度（mm）。
 
     合槽编组用它取边缘工作面（wL 按父节点 PW + 构件 1 查、wR 按最右子节点
-    PW + 其自身管径查）；查表语义与图集宽度查询同一条（百位取整、越界钳到
-    0~3000，行由构件类别 + 管材类别决定）。
+    PW + 其自身管径查）；查表语义与图集宽度查询同一条（百位取整，行由构件
+    类别 + 管材类别决定）。
     """
     from app.core.pipe_category import width_dn_for, width_row_for
 
@@ -485,8 +508,7 @@ def workwidth_of(pw: PcpWidth | None, info: ElementInput) -> float:
     pipe = info.pipes[0] if info.pipes else None
     row = width_row_for(info.category, pipe.resolved_category() if pipe else "")
     dn = width_dn_for(info.category, pipe.dn if pipe else 0)
-    key = max(0, min(3000, int(round(float(dn) / 100.0) * 100)))
-    return widths.get(row, {}).get(key, 0.0)
+    return width_at(widths.get(row), dn)
 
 
 def pipe_direct_labels(direct: str) -> dict[str, tuple[str, str]]:

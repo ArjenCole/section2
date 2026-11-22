@@ -430,8 +430,14 @@ def apply_width_items(
     width_id: int,
     mode: str | None = None,
     items: list[dict] | None = None,
+    special: dict | None = None,
 ) -> PcpWidth:
-    """设置面宽原则取值方式与矩阵条目（按 pipe_type+dn 增量替换）。"""
+    """设置面宽原则取值方式、宽度表条目与单值工作面宽。
+
+    条目按管径档（pipe_type+kind+dn 增量替换）；``special`` 为包封埋管 /
+    箱涵-管廊的工作面宽（mm，恒按工作面宽方式参与槽底宽推算），键
+    ``encased_width`` / ``box_gallery_width``，省略的键不动。
+    """
     width = _width(width_id)
     session = orm.session()
     if mode:
@@ -453,13 +459,16 @@ def apply_width_items(
                 raise PrincipleEditError(
                     f"管材类别“{pipe_type}”无效。可用：{'、'.join(WIDTH_PIPE_TYPES)}"
                 )
+            if pipe_type in ("包封埋管", "箱涵-管廊"):
+                key = "encased_width" if pipe_type == "包封埋管" else "box_gallery_width"
+                raise PrincipleEditError(f"“{pipe_type}”不分档：工作面宽用 special.{key} 设置。")
             try:
                 dn = int(item.get("dn"))
                 value = float(item.get("width"))
             except (TypeError, ValueError) as error:
-                raise PrincipleEditError("dn 需为整数（0~3000，步长 100），width 需为数字（mm）。") from error
-            if dn < 0 or dn > 3000:
-                raise PrincipleEditError("dn 超出范围（0~3000）。")
+                raise PrincipleEditError("dn 需为整数（管径档下限 mm，≥0），width 需为数字（mm）。") from error
+            if dn < 0:
+                raise PrincipleEditError("dn 不能为负（管径 mm）。")
             kind = str(item.get("kind") or default_kind)
             if kind not in (WIDTH_KIND_WORK, WIDTH_KIND_GROOVE_B):
                 raise PrincipleEditError("kind 只能是 work 或 groove_b。")
@@ -478,13 +487,25 @@ def apply_width_items(
             )
         session.flush()
         session.expire(width)
+    # 单值字段在 expire 之后写：expire 会丢弃未 flush 的属性修改
+    if special:
+        for key, attr in (("encased_width", "encased_width"), ("box_gallery_width", "box_gallery_width")):
+            if key not in special:
+                continue
+            try:
+                value = float(special[key])
+            except (TypeError, ValueError) as error:
+                raise PrincipleEditError(f"{key} 需为数字（mm）。") from error
+            if value < 0:
+                raise PrincipleEditError(f"{key} 不能为负（mm）。")
+            setattr(width, attr, value)
     project_io.commit()
     session.expire(width)
     return width
 
 
 def reset_width_to_atlas(width_id: int) -> PcpWidth:
-    """把面宽原则的两张表恢复为图集默认（GB 50268-2008）。"""
+    """把面宽原则恢复为默认（管径档整表矩阵 + 单值工作面宽，见 services.atlas）。"""
     width = _width(width_id)
     session = orm.session()
     for item in list(width.items):
@@ -493,6 +514,10 @@ def reset_width_to_atlas(width_id: int) -> PcpWidth:
     work, groove = project_io.default_width_tables()
     project_io.seed_width_tables(session, width, work, groove)
     session.expire(width)
+    # 单值字段在 expire 之后写：expire 会丢弃未 flush 的属性修改
+    from app.services.atlas import default_special_widths
+
+    width.encased_width, width.box_gallery_width = default_special_widths()
     project_io.commit()
     return width
 

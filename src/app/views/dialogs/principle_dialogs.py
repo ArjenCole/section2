@@ -8,8 +8,9 @@ FoundationEditDialog，复刻 FormPE / FormPF）与横条等处复用：
 * :class:`ComponentEditDialog` —— 构件编辑器（FormCpntEdit：左参数表、
   右公式表（围护 F 与支撑 Z 上下接续合并成一张表），行头显示键名）；
 * :class:`WidthEditDialog` —— 面宽原则编辑（FormWorkWidth：按工作面宽度 /
-  按沟槽总宽度两种计算口径，分段控件二选一，各自一张宽度表，选中段即取值
-  方式）；
+  按沟槽总宽度两种计算口径，分段控件二选一，选中段即取值方式；四类管道各
+  一张管径档表从左到右（GB 50268 数值整表预填）；包封埋管/箱涵-管廊不分档、
+  恒按工作面宽方式，用堆叠页之外的常驻文本框编辑）；
 * :class:`PrecipitationEditDialog` —— 挖填降水原则编辑（FormPrecipitation：
   左侧「挖填类型」面板 + 右侧井型表（措施名称 / 选用 / 埋深 / 范围 / 侧数 /
   间隔，五种井型）左右布置；v10 起原降水措施原则并入挖填类型。
@@ -87,22 +88,21 @@ from app.views.widgets.platform_buttons import (
 from app.views.widgets.row_button_column import RowButtonColumn
 from app.views.widgets.table_width import fixed_width_behavior
 
-_WIDTH_DNS = tuple(range(0, 3100, 100))
-
 #: 「挖填类型」面板选项（原属围护原则窗体，v10 起并入挖填降水原则）
 _EXCVT_CHOICES = ("Ⅰ、Ⅱ类土", "Ⅲ类土", "Ⅳ类土", "松石", "次坚石", "普坚石", "特坚石")
 #: 「坞塝回填」下拉项（v11 起「至管顶50cm」与「至管顶标高」合并为「至管顶」，
 #: 管顶以上回填高度改由右侧输入框填写，见 PcpPrecipitation.cover_h）
 _DOCK_CHOICES = DOCK_MODES
 
-_WIDTH_CATEGORY_ORDER = (
+#: 面宽表按管径分档的四类管道（每类一张管径档表，从左到右）
+_WIDTH_DN_CATEGORIES = (
     "混凝土管-刚性接口",
     "混凝土管-柔性接口",
     "金属类管道",
     "化学建材管道",
-    "包封埋管",
-    "箱涵-管廊",
 )
+#: 断面由构件自身决定、不分档的宽度类别（不进表，原则单值字段 + 常驻文本框）
+_WIDTH_SINGLE_CATEGORIES = ("包封埋管", "箱涵-管廊")
 
 
 def describe_component(component: Component | None) -> str:
@@ -1013,13 +1013,36 @@ class ComponentEditDialog(PrincipleSubDialog):
             orm.session().delete(param)
 
 
+class _DepthTable(CellFillTable):
+    """埋深档表：Insert 加一档 / Delete 删除选中行（围护做法表同款按键）。"""
+
+    insert_requested = Signal()
+    delete_requested = Signal()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if event.key() == Qt.Key.Key_Insert:
+            self.insert_requested.emit()
+            return
+        if event.key() == Qt.Key.Key_Delete:
+            self.delete_requested.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class WidthEditDialog(FramelessDialog):
     """面宽原则编辑（旧版 FormWorkWidth，v4 起独立成原则）。
 
     「按工作面宽度计算 / 按沟槽总宽度计算」是**二选一的计算口径**（旧版沟槽
     宽度单选 WorkWidth / B）：同一时刻只有一种口径决定槽底宽。因此用分段控件
     选择而不是 tab——tab 暗示两页并存、可并列浏览，与“选一个”的语义不符。
-    下方堆叠页只显示当前口径的宽度表；两张表的数据都照常保存，切回另一种
+
+    宽度表按管径分档（1.0 口径）：每个口径页是四类管道各一张的管径档表
+    （从左到右，围护做法表同款表达：管径 mm / 范围 / 宽度，首行管径恒 0 只读、
+    范围列自下一行管径推算、末行 +∞，行尾「-」删行），新建原则即按 GB 50268
+    数值按管径范围压缩预填（宽度相同的相邻档合并，如刚性接口默认 4 档）。
+    包封埋管 / 箱涵-管廊**不分档、
+    恒按工作面宽方式**参与槽底宽推算（无论选哪种口径），用堆叠页之外的常驻
+    文本框编辑（与分段控件同层级）。两张表的数据都照常保存，切回另一种
     口径立即生效。
     """
 
@@ -1029,28 +1052,38 @@ class WidthEditDialog(FramelessDialog):
             "按工作面宽度计算",
             WIDTH_KIND_WORK,
             "工作面宽度表（mm）",
-            "槽底宽 = 断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面）",
-            "槽底宽按断面宽加两侧工作面推算：断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面），\n"
-            "单侧工作面宽取自本表。另一张沟槽宽度表的数据仍会保存，切回即生效。",
+            "槽底宽 = 断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面），单侧工作面宽按管径取档",
+            "四类管道按第一根管的管径（向百位取整）匹配管径档取单侧工作面宽；\n"
+            "包封埋管 / 箱涵-管廊不分档、恒按工作面宽方式，取下方常驻文本框值。\n"
+            "另一张沟槽宽度表的数据仍会保存，切回即生效。",
         ),
         (
             "按沟槽总宽度计算",
             WIDTH_KIND_GROOVE_B,
             "沟槽宽度表（mm）",
-            "槽底宽直接取沟槽宽度表值，不再叠加工作面宽",
-            "槽底宽直接取本表的沟槽宽度值，不再按断面宽推算；\n"
-            "表值为空的格子仍按断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面）推算。\n"
+            "槽底宽直接取沟槽宽度表档位值，不再叠加工作面宽",
+            "四类管道按管径匹配档位：槽底宽直接取表值；\n"
+            "包封埋管 / 箱涵-管廊不受此口径影响，恒按 断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面）推算（下方常驻文本框）。\n"
             "另一张工作面宽度表的数据仍会保存，切回即生效。",
         ),
     )
 
+    _COL_DN, _COL_RANGE, _COL_WIDTH = range(3)
+
     def __init__(self, width_id: int, parent: QWidget | None = None) -> None:
         super().__init__(parent, "工作面宽原则编辑")
-        self.resize(860, 460)
+        self.resize(1180, 560)
         self._width_id = width_id
         self._loading = False
+        self._refreshing = False
         self._mode_index = 0
-        self._tables: dict[str, CellFillTable] = {}
+        #: kind -> [(管径档表, 类别), …]（四张表从左到右）
+        self._tables: dict[str, list[tuple[_DepthTable, str]]] = {}
+        #: 管径档表 -> 行尾按钮列
+        self._row_buttons: dict[_DepthTable, RowButtonColumn] = {}
+        #: 包封埋管 / 箱涵-管廊工作面宽（单值，堆叠页之外常驻）
+        self._encased_edit: QLineEdit | None = None
+        self._box_gallery_edit: QLineEdit | None = None
         self._build_ui()
         self._fill()
 
@@ -1078,34 +1111,37 @@ class WidthEditDialog(FramelessDialog):
         mode_row.addWidget(self._mode_hint, 1)
         root.addLayout(mode_row)
 
-        # 堆叠页：只显示当前口径的表；role=card 与旧 tab pane 的卡片外观一致
+        # 堆叠页：只显示当前口径的宽度表；role=card 与旧 tab pane 的卡片外观一致
         self._stack = QStackedWidget()
         self._stack.setProperty("role", "card")
         for _title, kind, table_title, _desc, _tip in self._MODES:
-            page = QWidget()
-            layout = QVBoxLayout(page)
-            layout.setContentsMargins(4, 4, 4, 4)
-            label = QLabel(table_title)
-            label.setProperty("role", "hint")
-            layout.addWidget(label)
-            table = CellFillTable(len(_WIDTH_CATEGORY_ORDER), len(_WIDTH_DNS) + 1)
-            table.setHorizontalHeaderLabels(["类别"] + [f"DN{dn}" for dn in _WIDTH_DNS])
-            table.verticalHeader().setVisible(False)
-            for row_index, category in enumerate(_WIDTH_CATEGORY_ORDER):
-                item = QTableWidgetItem(category)
-                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                table.setItem(row_index, 0, item)
-            # 固定列宽（可拖动）：初始列宽由 _fill 装填后按内容定一次，
-            # 之后不随内容/窗体变化，总宽超出窗体即出横向滚动条
-            fixed_width_behavior(table)
-            layout.addWidget(table)
-            self._stack.addWidget(page)
-            self._tables[kind] = table
+            self._stack.addWidget(self._build_kind_page(kind, table_title))
         root.addWidget(self._stack, 1)
+
+        # 包封埋管 / 箱涵-管廊（单值，不分档）：与分段控件同层级、堆叠页之外的
+        # 常驻面板——无论选哪种计算方式，这两种构件的槽底宽都恒按工作面宽方式
+        # 推算（断面宽 + 2×(壁厚 0 + 工作面加宽 + 工作面宽)），不认沟槽宽度表
+        box = QGroupBox("包封埋管 / 箱涵-管廊（恒按工作面宽计算）")
+        form = QFormLayout(box)
+        self._encased_edit = QLineEdit()
+        self._encased_edit.setValidator(QDoubleValidator(0.0, 100000.0, 2, self._encased_edit))
+        self._encased_edit.setToolTip(
+            "包封埋管的单侧工作面宽 mm；槽底宽 = 断面宽 + 2 ×（壁厚 0 + 工作面加宽 + 工作面宽），"
+            "两种计算方式下都按此式推算"
+        )
+        form.addRow("包封埋管工作面宽 mm", self._encased_edit)
+        self._box_gallery_edit = QLineEdit()
+        self._box_gallery_edit.setValidator(QDoubleValidator(0.0, 100000.0, 2, self._box_gallery_edit))
+        self._box_gallery_edit.setToolTip(
+            "箱涵-管廊的单侧工作面宽 mm；槽底宽 = 断面宽 + 2 ×（壁厚 0 + 工作面加宽 + 工作面宽），"
+            "两种计算方式下都按此式推算"
+        )
+        form.addRow("箱涵-管廊工作面宽 mm", self._box_gallery_edit)
+        root.addWidget(box)
 
         button_row = QHBoxLayout()
         btn_reset = QPushButton("恢复当前方式默认")
-        btn_reset.setToolTip("把当前计算方式对应的宽度表恢复为图集默认值；另一张表不动。")
+        btn_reset.setToolTip("把当前计算方式对应的宽度表恢复为 GB 50268 默认矩阵；另一张表与包封/箱涵文本框不动。")
         btn_reset.clicked.connect(self._reset_current)
         button_row.addWidget(btn_reset)
         # 标准按钮行（确定/取消）：顺序、默认按钮、对齐按平台规范，
@@ -1120,6 +1156,53 @@ class WidthEditDialog(FramelessDialog):
         root.addLayout(button_row)
 
         self._set_mode(0)
+
+    def _build_kind_page(self, kind: str, table_title: str) -> QWidget:
+        """一个口径页：四张管径档表从左到右（GB 50268 数值整表预填）。"""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
+        label = QLabel(table_title)
+        label.setProperty("role", "hint")
+        layout.addWidget(label)
+
+        tables_row = QHBoxLayout()
+        tables_row.setSpacing(8)
+        self._tables[kind] = []
+        for category in _WIDTH_DN_CATEGORIES:
+            host = QWidget()
+            host_layout = QVBoxLayout(host)
+            host_layout.setContentsMargins(0, 0, 0, 0)
+            host_layout.setSpacing(2)
+            title = QLabel(category)
+            title.setProperty("role", "hint")
+            host_layout.addWidget(title)
+            # 3 列数据 + 1 列行尾「-」按钮（RowButtonColumn.attach 钉最后一列）
+            table = _DepthTable(0, 4)
+            table.setHorizontalHeaderLabels(["管径 mm", "范围", "宽度 mm", ""])
+            table.verticalHeader().setVisible(False)
+            table.verticalHeader().setDefaultSectionSize(24)
+            fixed_width_behavior(table)
+            table.itemChanged.connect(
+                lambda item, t=table: self._on_depth_cell_changed(t, item.row(), item.column())
+            )
+            table.insert_requested.connect(lambda t=table: self._add_depth_row(t))
+            table.delete_requested.connect(lambda t=table: self._delete_depth_rows(t))
+            buttons = RowButtonColumn(
+                table,
+                add_tooltip=f"添加{category}管径档（Insert）",
+                delete_tooltip="删除该管径档",
+            )
+            buttons.add_clicked.connect(lambda t=table: self._add_depth_row(t))
+            buttons.delete_clicked.connect(lambda row, t=table: self._delete_depth_row(t, row))
+            buttons.attach()
+            self._row_buttons[table] = buttons
+            host_layout.addWidget(table, 1)
+            tables_row.addWidget(host, 1)
+            self._tables[kind].append((table, category))
+        layout.addLayout(tables_row)
+        return page
 
     def _build_mode_control(self) -> QWidget:
         """灰底圆角轨道 + 两段互斥按钮（计算方式二选一，样式见 theme.py 分段控件）。"""
@@ -1137,7 +1220,7 @@ class WidthEditDialog(FramelessDialog):
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setChecked(index == 0)
-            button.setToolTip(tip)  # 悬停即看该口径的口径说明（含空值回退）
+            button.setToolTip(tip)  # 悬停即看该口径的口径说明（含包封/箱涵的口径说明）
             self._mode_group.addButton(button, index)
             seg.addWidget(button)
         # 只连 idClicked：QTabWidget::currentChanged 那种布局阶段的延迟补发
@@ -1145,6 +1228,94 @@ class WidthEditDialog(FramelessDialog):
         # IllegalStateChangeError / ResourceClosedError 由此而来）
         self._mode_group.idClicked.connect(self._on_mode_clicked)
         return host
+
+    # ------------------------------------------------------------------ 管径档行
+    @staticmethod
+    def _cell_float(item: QTableWidgetItem | None) -> float:
+        try:
+            return float(item.text()) if item is not None else 0.0
+        except ValueError:
+            return 0.0
+
+    def _add_depth_row(self, table: _DepthTable) -> None:
+        """「+」/Insert：表尾加一档，管径取末行 +100（GB 表同款步长）。"""
+        if self._loading:
+            return
+        row = table.rowCount()
+        table.insertRow(row)
+        last_dn = self._cell_float(table.item(row - 1, self._COL_DN))
+        table.setItem(row, self._COL_DN, QTableWidgetItem(f"{last_dn + 100:g}"))
+        table.setItem(row, self._COL_WIDTH, QTableWidgetItem(""))
+        self._refresh_ranges(table)
+        buttons = self._row_buttons[table]
+        buttons.clear_row_buttons()
+        for index in range(table.rowCount()):
+            buttons.add_row_button(index)
+        table.setCurrentCell(row, self._COL_DN)
+
+    def _delete_depth_row(self, table: _DepthTable, row: int) -> None:
+        """行尾「-」删该档；每张表至少保留一档（管径 0 = 全程同值）。"""
+        if self._loading or table.rowCount() <= 1:
+            return
+        table.removeRow(row)
+        self._refresh_ranges(table)
+        buttons = self._row_buttons[table]
+        buttons.clear_row_buttons()
+        for index in range(table.rowCount()):
+            if table.rowCount() > 1:
+                buttons.add_row_button(index)
+            else:
+                buttons.set_row_undeletable(index)
+
+    def _delete_depth_rows(self, table: _DepthTable) -> None:
+        """Delete 键：删除选中行（整表至少保留一档）。"""
+        if self._loading:
+            return
+        rows = sorted({index.row() for index in table.selectedIndexes()}, reverse=True)
+        for row in rows:
+            if table.rowCount() > 1:
+                table.removeRow(row)
+        self._refresh_ranges(table)
+        buttons = self._row_buttons[table]
+        buttons.clear_row_buttons()
+        for index in range(table.rowCount()):
+            if table.rowCount() > 1:
+                buttons.add_row_button(index)
+            else:
+                buttons.set_row_undeletable(index)
+
+    def _refresh_ranges(self, table: _DepthTable) -> None:
+        """围护做法表同款“范围”列：下一行管径，末行 +∞；首行管径恒 0 只读。"""
+        for row in range(table.rowCount()):
+            dn_item = table.item(row, self._COL_DN)
+            if dn_item is None:
+                dn_item = QTableWidgetItem()
+                table.setItem(row, self._COL_DN, dn_item)
+            if row == 0:
+                dn_item.setText("0")
+                dn_item.setFlags(dn_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            else:
+                dn_item.setFlags(dn_item.flags() | Qt.ItemFlag.ItemIsEditable)
+            next_dn = (
+                self._cell_float(table.item(row + 1, self._COL_DN))
+                if row + 1 < table.rowCount()
+                else None
+            )
+            range_item = table.item(row, self._COL_RANGE)
+            if range_item is None:
+                range_item = QTableWidgetItem()
+                table.setItem(row, self._COL_RANGE, range_item)
+            range_item.setText("+∞" if next_dn is None else f"{next_dn:g}")
+            range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+
+    def _on_depth_cell_changed(self, table: _DepthTable, row: int, column: int) -> None:
+        if self._loading or self._refreshing or column != self._COL_DN:
+            return
+        self._refreshing = True
+        try:
+            self._refresh_ranges(table)
+        finally:
+            self._refreshing = False
 
     # ------------------------------------------------------------------ 数据
     def _width(self) -> PcpWidth | None:
@@ -1165,19 +1336,44 @@ class WidthEditDialog(FramelessDialog):
             self._name.setText(width.name)
             index = 0 if width.groove_width != GROOVE_WIDTH_B else 1
             self._set_mode(index)
-            data: dict[str, dict[str, dict[int, float]]] = {"work": {}, "groove_b": {}}
+            data: dict[str, dict[str, list[tuple[int, float]]]] = {"work": {}, "groove_b": {}}
             for row in width.items:
-                data.setdefault(row.kind, {}).setdefault(row.pipe_type, {})[int(row.dn)] = row.width
-            for kind, table in self._tables.items():
-                for row_index, category in enumerate(_WIDTH_CATEGORY_ORDER):
-                    for column, dn in enumerate(_WIDTH_DNS, start=1):
-                        value = data.get(kind, {}).get(category, {}).get(dn)
-                        table.setItem(row_index, column, QTableWidgetItem("" if value is None else f"{value:g}"))
-                # 首次装填按内容定初始列宽（Interactive 不会随内容自动重算），
-                # 之后用户可拖动调整、宽度不再被覆盖
-                table.resizeColumnsToContents()
+                data.setdefault(row.kind, {}).setdefault(row.pipe_type, []).append(
+                    (int(row.dn or 0), float(row.width or 0.0))
+                )
+            for kind, tables in self._tables.items():
+                for table, category in tables:
+                    self._load_table(table, data.get(kind, {}).get(category, []))
+            self._encased_edit.setText(f"{width.encased_width or 0:g}")
+            self._box_gallery_edit.setText(f"{width.box_gallery_width or 0:g}")
         finally:
             self._loading = False
+
+    def _load_table(self, table: _DepthTable, rows: list[tuple[int, float]]) -> None:
+        """按 (管径, 宽度) 行列表重建一张管径档表（行按管径升序）。"""
+        rows = sorted(rows, key=lambda pair: pair[0])
+        table.clearContents()
+        table.setRowCount(max(len(rows), 1))
+        for row_index, (dn, value) in enumerate(rows):
+            table.setItem(row_index, self._COL_DN, QTableWidgetItem(f"{dn:g}"))
+            table.setItem(
+                row_index, self._COL_WIDTH, QTableWidgetItem("" if value == 0 else f"{value:g}")
+            )
+        if not rows:
+            table.setItem(0, self._COL_DN, QTableWidgetItem("0"))
+            table.setItem(0, self._COL_WIDTH, QTableWidgetItem(""))
+        self._refresh_ranges(table)
+        buttons = self._row_buttons[table]
+        buttons.clear_row_buttons()
+        for row_index in range(table.rowCount()):
+            if table.rowCount() > 1:
+                buttons.add_row_button(row_index)
+            else:
+                buttons.set_row_undeletable(row_index)
+        # 首次装填按内容定初始列宽（Interactive 不会随内容自动重算），
+        # 之后用户可拖动调整、宽度不再被覆盖
+        table.resizeColumnsToContents()
+        table.fit_cell_widgets()
 
     def _set_mode(self, index: int) -> None:
         """切换计算方式：分段按钮、堆叠页、口径说明同步（只改界面，不写会话）。"""
@@ -1209,15 +1405,16 @@ class WidthEditDialog(FramelessDialog):
         width.groove_width = desired
 
     def _reset_current(self) -> None:
-        """把当前计算方式的表恢复为图集默认（另一种方式的表不动）。"""
+        """把当前计算方式的表恢复为 GB 50268 默认矩阵（另一张表与包封/箱涵文本框不动）。"""
         kind = self._mode_kind()
         work, groove = project_io.default_width_tables()
         table_data = work if kind == WIDTH_KIND_WORK else groove
-        table = self._tables[kind]
-        for row_index, category in enumerate(_WIDTH_CATEGORY_ORDER):
-            for column, dn in enumerate(_WIDTH_DNS, start=1):
-                value = table_data.get(category, {}).get(dn)
-                table.setItem(row_index, column, QTableWidgetItem("" if value is None else f"{value:g}"))
+        self._loading = True
+        try:
+            for table, category in self._tables[kind]:
+                self._load_table(table, table_data.get(category, []))
+        finally:
+            self._loading = False
         self._apply_tables()
 
     def _apply_tables(self) -> None:
@@ -1230,26 +1427,39 @@ class WidthEditDialog(FramelessDialog):
         for row in list(width.items):
             session.delete(row)
         session.flush()
-        for kind, table in self._tables.items():
-            for row_index, category in enumerate(_WIDTH_CATEGORY_ORDER):
-                for column, dn in enumerate(_WIDTH_DNS, start=1):
-                    item = table.item(row_index, column)
-                    text = item.text().strip() if item else ""
+        for kind, tables in self._tables.items():
+            for table, category in tables:
+                for row_index in range(table.rowCount()):
+                    width_item = table.item(row_index, self._COL_WIDTH)
+                    width_text = width_item.text().strip() if width_item else ""
                     try:
-                        value = float(text)
+                        value = float(width_text)
                     except ValueError:
-                        continue
+                        continue  # 宽度为空的档不落库（取值时回退首行/公式）
+                    dn_item = table.item(row_index, self._COL_DN)
                     session.add(
                         WidthItem(
                             width_id=width.id,
                             pipe_type=category,
-                            dn=dn,
+                            dn=int(self._cell_float(dn_item)),
                             width=value,
                             kind=kind,
-                            order_no=row_index * 100 + column,
+                            order_no=row_index,
                         )
                     )
         session.expire(width)  # 强制重载 items
+        # 单值字段在 expire 之后写：expire 会丢弃未 flush 的属性修改，
+        # 这里只改属性（随确认 commit 落库），不影响上面的整表替换
+        for edit, attr in (
+            (self._encased_edit, "encased_width"),
+            (self._box_gallery_edit, "box_gallery_width"),
+        ):
+            text = edit.text().strip()
+            if text:
+                try:
+                    setattr(width, attr, float(text))
+                except ValueError:
+                    pass  # 留空/非法 = 不动原值
         # 不在此处落库：整表替换是未提交修改，确认时统一 commit、取消随会话回滚
 
     def _confirm(self) -> None:
@@ -1263,12 +1473,12 @@ class WidthEditDialog(FramelessDialog):
             if name != width.name:
                 project_io.rename_width(width.id, name)
                 bus().tree_structure_changed.emit()  # 同步原则横条与引用名
-        project_io.commit()  # 本次编辑（两张宽度表、取值方式）在此统一落库
+        project_io.commit()  # 本次编辑（两张宽度表、取值方式、单值字段）在此统一落库
         bus().principle_changed.emit()
         self.accept()
 
     def reject(self) -> None:  # noqa: N802 - Qt 命名
-        """取消：回滚会话，丢弃宽度表与取值方式的全部未落库修改。"""
+        """取消：回滚会话，丢弃宽度表、取值方式与单值字段的全部未落库修改。"""
         orm.session().rollback()
         super().reject()
 

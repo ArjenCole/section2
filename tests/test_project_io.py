@@ -651,3 +651,151 @@ def test_transient_switching_to_open_keeps_data(tmp_path: Path) -> None:
     assert units
     assert orm.session().query(Element).filter(Element.unit_id == units[0].id).count() >= 1
     assert temp_path is not None and not temp_path.exists()
+
+
+def test_width_tables_v2_dn_dict_migrated_on_open(tmp_path: Path) -> None:
+    """v2 文件的 DN 分档宽度表打开时无损迁移为 dn 行列表；单值类别迁出为原则字段。
+
+    v4 语义 = v2 语义（按管径分档），旧 dict 直接转行列表不丢档；包封埋管 /
+    箱涵-管廊从表行迁到 PcpWidth 的单值字段。
+    """
+    path = _make_project(tmp_path)
+    project_io.close_project()
+
+    data = stn_format.load_stn(path).data
+    data["file_version"] = 2
+    data["principles"]["widths"] = [
+        {
+            "name": "旧面宽",
+            "groove_width": "B",
+            "tables": {
+                "work": {
+                    "混凝土管-刚性接口": {"0": 400, "600": 500, "3000": 900},
+                    "包封埋管": {"0": 550},
+                },
+                "groove_b": {"箱涵-管廊": {"0": 1600}, "金属类管道": {"0": 700}},
+            },
+        }
+    ]
+    stn_format.write_stn(path, data)
+
+    project_io.open_project(path)
+    try:
+        assert project_io.is_open()
+        width = next(w for w in project_io.width_principles() if w.name == "旧面宽")
+        work = {(row.pipe_type, int(row.dn)): row.width for row in width.items if row.kind == "work"}
+        groove = {(row.pipe_type, int(row.dn)): row.width for row in width.items if row.kind == "groove_b"}
+        # 四类管道 dn 档无损
+        assert work[("混凝土管-刚性接口", 0)] == 400.0
+        assert work[("混凝土管-刚性接口", 600)] == 500.0
+        assert work[("混凝土管-刚性接口", 3000)] == 900.0
+        assert groove[("金属类管道", 0)] == 700.0
+        # 包封埋管 / 箱涵-管廊迁出为单值字段（groove_b 口径的行不迁）
+        assert width.encased_width == 550.0
+        assert width.box_gallery_width == 1000.0  # 默认（groove_b 行不迁、work 无行）
+        assert width.groove_width == "B"
+        project_io.commit()
+    finally:
+        project_io.close_project()
+
+    # 保存后即为 v4 行列表结构（单值类别不再出现在表里）
+    data = stn_format.load_stn(path).data
+    dumped = data["principles"]["widths"][0]
+    assert dumped["encased_width"] == 550.0
+    rows = dumped["tables"]["work"]["混凝土管-刚性接口"]
+    assert rows == [
+        {"dn": 0, "width": 400.0},
+        {"dn": 600, "width": 500.0},
+        {"dn": 3000, "width": 900.0},
+    ]
+    assert "包封埋管" not in dumped["tables"]["work"]
+
+
+def test_width_tables_v3_depth_rows_reseeded_on_open(tmp_path: Path) -> None:
+    """v3 未发布中间结构（按埋深分档）的深度档行无法对应管径：打开时整表按默认补齐。"""
+    path = _make_project(tmp_path)
+    project_io.close_project()
+
+    data = stn_format.load_stn(path).data
+    data["file_version"] = 3
+    data["principles"]["widths"] = [
+        {
+            "name": "深度面宽",
+            "groove_width": "WorkWidth",
+            "tables": {
+                "work": {"混凝土管-刚性接口": [{"min_depth": 0.0, "width": 400.0}]},
+                "groove_b": {},
+            },
+        }
+    ]
+    stn_format.write_stn(path, data)
+
+    project_io.open_project(path)
+    try:
+        width = next(w for w in project_io.width_principles() if w.name == "深度面宽")
+        rows = [
+            (row.dn, row.width)
+            for row in width.items
+            if row.kind == "work" and row.pipe_type == "混凝土管-刚性接口"
+        ]
+        assert rows == [(0, 400.0), (600, 500.0), (1100, 600.0), (1600, 900.0)]  # 默认范围档
+        project_io.commit()
+    finally:
+        project_io.close_project()
+
+
+def test_width_spcp_roundtrip_and_legacy_dn(tmp_path: Path) -> None:
+    """面宽 spcp：管径档行导出导入往返；旧 d{dn} 节点导入无损转行。"""
+    from app.core.models.models import WidthItem
+
+    path = _make_project(tmp_path)
+    width = project_io.width_principles()[0]
+    session = orm.session()
+    for row in list(width.items):
+        session.delete(row)
+    session.flush()
+    session.add(WidthItem(width_id=width.id, pipe_type="混凝土管-刚性接口", dn=0, width=500, kind="work", order_no=0))
+    session.add(WidthItem(width_id=width.id, pipe_type="混凝土管-刚性接口", dn=600, width=600, kind="work", order_no=1))
+    session.add(WidthItem(width_id=width.id, pipe_type="金属类管道", dn=0, width=300, kind="groove_b", order_no=2))
+    width.encased_width = 550.0
+    width.box_gallery_width = 1100.0
+    project_io.commit()
+
+    spcp = tmp_path / "面宽.spcp"
+    project_io.export_width_spcp(width.id, spcp)
+    text = spcp.read_text(encoding="utf-8")
+    assert 'DN="600"' in text and 'Width="600"' in text
+    assert "<EncasedWidth>550</EncasedWidth>" in text
+
+    # 导入重名自动加后缀，行与单值字段完整往返
+    kind, name = project_io.import_spcp(spcp)
+    assert kind == "width"
+    imported = next(w for w in project_io.width_principles() if w.name == name)
+    rows = sorted(
+        (row.dn, row.width)
+        for row in imported.items
+        if row.kind == "work" and row.pipe_type == "混凝土管-刚性接口"
+    )
+    assert rows == [(0, 500.0), (600, 600.0)]
+    assert imported.encased_width == 550.0 and imported.box_gallery_width == 1100.0
+    assert imported.box_gallery_width == 1100.0
+
+    # 旧版 spcp（d{dn} 节点 + 包封埋管/箱涵-管廊表行）：无损转行、单值迁出
+    legacy = tmp_path / "旧面宽.spcp"
+    legacy.write_text(
+        '<?xml version="1.0" encoding="utf-8"?><mcPcpWidth><Name>旧面宽</Name>'
+        "<grooveWidth>WorkWidth</grooveWidth><WorkWidth><混凝土管-刚性接口>"
+        "<d0>400</d0><d600>500</d600></混凝土管-刚性接口><包封埋管><d0>550</d0>"
+        "</包封埋管></WorkWidth></mcPcpWidth>",
+        encoding="utf-8",
+    )
+    kind, name = project_io.import_spcp(legacy)
+    assert kind == "width"
+    migrated = next(w for w in project_io.width_principles() if w.name == name)
+    rows = sorted(
+        (row.dn, row.width)
+        for row in migrated.items
+        if row.pipe_type == "混凝土管-刚性接口"
+    )
+    assert rows == [(0, 400.0), (600, 500.0)]  # 旧 DN 档无损
+    assert migrated.encased_width == 550.0  # 单值类别行迁出为原则字段

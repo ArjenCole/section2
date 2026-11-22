@@ -672,7 +672,13 @@ def dock_cover_h_for(
 
 
 class PcpWidth(Base):
-    """面宽原则（旧版工作面宽度/沟槽宽度表在围护原则里，v4 起独立成原则）。"""
+    """面宽原则（旧版工作面宽度/沟槽宽度表在围护原则里，v4 起独立成原则）。
+
+    包封埋管 / 箱涵-管廊不分档（断面由构件自身决定），无论取值方式选工作面
+    宽还是沟槽总宽度，槽底宽都按 断面宽 + 2×(壁厚 0 + 工作面加宽 + 工作面宽)
+    推算，工作面宽即 ``encased_width`` / ``box_gallery_width`` 两个单值字段
+    （v12 起从宽度表行改为原则字段，编辑窗体用常驻文本框读写）。
+    """
 
     __tablename__ = "principle_width"
 
@@ -680,6 +686,10 @@ class PcpWidth(Base):
     name: Mapped[str] = mapped_column(String(200), default="新面宽原则")
     #: 沟槽宽度取值方式：WorkWidth 用工作面宽度表，B 用沟槽宽度表
     groove_width: Mapped[str] = mapped_column(String(20), default=GROOVE_WIDTH_WORK)
+    #: 包封埋管工作面宽 mm（单值，恒按工作面宽方式参与槽底宽推算）
+    encased_width: Mapped[float] = mapped_column(Float, default=500.0)
+    #: 箱涵-管廊工作面宽 mm（单值，恒按工作面宽方式参与槽底宽推算）
+    box_gallery_width: Mapped[float] = mapped_column(Float, default=1000.0)
     order_no: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     items: Mapped[list["WidthItem"]] = relationship(
@@ -690,7 +700,12 @@ class PcpWidth(Base):
 
 
 class WidthItem(Base):
-    """工作面宽度 / 沟槽宽度表行（旧版按管材接口类型分组，管径 d0~d3000 每 100 一档）。"""
+    """工作面宽度 / 沟槽宽度表行（按管径 dn 分档，四类管道各一档表）。
+
+    行 = 一个管径档（dn 为档位下限 mm，首档恒 0，末档即 +∞），取档口径为
+    构件第一根管的公称管径向百位取整（旧版 GetWidthOrB 语义）。包封埋管 /
+    箱涵-管廊不在此表（见 :class:`PcpWidth` 的两个单值字段）。
+    """
 
     __tablename__ = "principle_width_item"
 
@@ -700,9 +715,9 @@ class WidthItem(Base):
     )
     #: 管材接口类型名（图集表首列，如“承插式”“企口式”）
     pipe_type: Mapped[str] = mapped_column(String(100), default="")
-    #: 管径 mm
+    #: 管径档下限 mm（首档恒 0）
     dn: Mapped[int] = mapped_column(Integer, default=0)
-    #: 宽度 m
+    #: 宽度 mm
     width: Mapped[float] = mapped_column(Float, default=0.0)
     #: WIDTH_KIND_WORK / WIDTH_KIND_GROOVE_B
     kind: Mapped[str] = mapped_column(String(20), default=WIDTH_KIND_WORK)

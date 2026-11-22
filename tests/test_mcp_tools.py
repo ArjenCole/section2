@@ -258,12 +258,18 @@ def test_foundation_precipitation_width(project) -> None:
             "name": "测试面宽",
             "mode": "B",
             "items": [{"pipe_type": "混凝土管-刚性接口", "dn": 600, "width": 1200}],
+            "encased_width": 520,
         },
     )
     assert result["ok"], result
     detail = REG.execute("get_principle_detail", {"kind": "width", "name": "测试面宽"})["data"]
     assert detail["mode"] == "B"
-    assert detail["groove_b"]["混凝土管-刚性接口"]["600"] == 1200
+    # 增量替换：新增 DN600 档不覆盖默认档，两档并存；单值字段同步写入
+    tier = next(
+        row for row in detail["groove_b"]["混凝土管-刚性接口"] if row["dn"] == 600
+    )
+    assert tier["width"] == 1200
+    assert detail["encased_width"] == 520.0
     assert REG.execute("reset_width_to_atlas", {"name": "测试面宽"})["ok"]
     detail = REG.execute("get_principle_detail", {"kind": "width", "name": "测试面宽"})["data"]
     assert detail["work"]

@@ -67,7 +67,7 @@ def test_closed_form_trapezoid(project) -> None:
     # 图集 06MS201-1 砼管砼基础：Ⅱ级 / 120° / D600 → t=65, a=130, C1=130, C2=182
     t, a, c1, c2 = 65.0, 130.0, 130.0, 182.0
     groove_depth = 2.8 + (t + c1) / 1000.0
-    bottom = 0.6 + (2 * t + 2 * a + 2 * 500) / 1000.0  # 工作面宽度表 Dn600 刚性接口 = 500mm
+    bottom = 0.6 + (2 * t + 2 * a + 2 * 500) / 1000.0  # 工作面宽度表 DN600 档（GB 50268）= 500mm
     dig_per_meter = (2 * bottom + 2 * groove_depth) * groove_depth / 2
     assert dig_per_meter == pytest.approx(dq.get("开挖|Ⅲ类土|m3").value / 100, rel=1e-9)
 
@@ -693,12 +693,13 @@ def test_width_tables_cache_invalidated_on_edit(project) -> None:
     assert row is not None
     before = row.width
     first_widths, _ = _width_tables(pw)
-    assert first_widths[row.pipe_type][int(row.dn)] == before
+    # 管径档结构：{类别: [(管径下限 mm, 宽度 mm), …]}（默认整表预填 31 档）
+    assert dict(first_widths[row.pipe_type])[int(row.dn)] == before
 
     row.width = before + 0.123
     project_io.commit()
     after_widths, _ = _width_tables(session.get(PcpWidth, pw.id))
-    assert after_widths[row.pipe_type][int(row.dn)] == pytest.approx(before + 0.123)
+    assert dict(after_widths[row.pipe_type])[int(row.dn)] == pytest.approx(before + 0.123)
 
 
 def _as_baseline(summary: QDict, detail) -> dict:
@@ -994,3 +995,24 @@ def _input_of(element):
     pf = session.scalar(select(PcpFoundation).where(PcpFoundation.name == element.pf_name))
     _pe, _pf, pp, pw = resolve_element_principles(element, session)
     return build_element_input(element, pe, pf, pp=pp, pw=pw)
+
+
+def test_width_tier_follows_pipe_dn(project) -> None:
+    """面宽档位按第一根管的管径取（向百位取整，旧版 GetWidthOrB 口径）。"""
+    from app.core.models import base as orm
+    from app.core.models.models import PcpWidth, WidthItem
+
+    unit = project
+    element = {item.name: item for item in _elements(unit)}["混凝土管"]
+    session = orm.session()
+    pw = session.query(PcpWidth).order_by(PcpWidth.order_no, PcpWidth.id).first()
+    assert pw is not None
+    for row in list(pw.items):
+        session.delete(row)
+    session.flush()
+    session.add(WidthItem(width_id=pw.id, pipe_type="混凝土管-刚性接口", dn=0, width=400, kind="work", order_no=0))
+    session.add(WidthItem(width_id=pw.id, pipe_type="混凝土管-刚性接口", dn=600, width=900, kind="work", order_no=1))
+    project_io.commit()
+    # 构件 DN600 → 命中 600 档（而不是首档 400）
+    dq = _results(unit)[element.id]
+    assert "900*2" in dq.get("开挖|Ⅲ类土|m3").expression

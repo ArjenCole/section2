@@ -143,7 +143,7 @@ def width_row_for(element_category: int, pipe_cat: str | None, *, mat: str = "")
 
 
 def width_dn_for(element_category: int, first_dn: int) -> int:
-    """宽度表查表用的管径：直埋按第一根管的管径，其余构件按 0（旧版语义）。"""
+    """宽度表取档用的管径：直埋按第一根管的管径，其余构件按 0（旧版语义）。"""
     from app.core.models.models import CATEGORY_BURIED
 
     return int(first_dn) if int(element_category or 0) == CATEGORY_BURIED else 0
