@@ -1036,22 +1036,20 @@ class WidthEditDialog(FramelessDialog):
     宽度单选 WorkWidth / B）：同一时刻只有一种口径决定槽底宽。因此用分段控件
     选择而不是 tab——tab 暗示两页并存、可并列浏览，与“选一个”的语义不符。
 
-    宽度表按管径分档（1.0 口径）：每个口径页是四类管道各一张的管径档表
-    （从左到右，围护做法表同款表达：管径 mm / 范围 / 宽度，首行管径恒 0 只读、
-    范围列自下一行管径推算、末行 +∞，行尾「-」删行），新建原则即按 GB 50268
-    数值按管径范围压缩预填（宽度相同的相邻档合并，如刚性接口默认 4 档）。
-    包封埋管 / 箱涵-管廊**不分档、
-    恒按工作面宽方式**参与槽底宽推算（无论选哪种口径），用堆叠页之外的常驻
-    文本框编辑（与分段控件同层级）。两张表的数据都照常保存，切回另一种
-    口径立即生效。
+    宽度表按管径分档（1.0 口径）：「开槽埋管」圆角线框内是分段控件 + 口径
+    说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径 mm /
+    范围 / 宽度，首行管径恒 0 只读、范围列自下一行管径推算、末行 +∞，行尾
+    「-」删行），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
+    相邻档合并，如刚性接口默认 4 档）。包封埋管 / 箱涵-管廊**不分档、
+    恒按工作面宽方式**参与槽底宽推算（无论选哪种口径），用线框之外的常驻
+    文本框编辑。两张表的数据都照常保存，切回另一种口径立即生效。
     """
 
-    #: (分段按钮文字, 表 kind, 表标题, 行内说明, 说明 tooltip)
+    #: (分段按钮文字, 表 kind, 行内说明, 说明 tooltip)
     _MODES = (
         (
             "按工作面宽度计算",
             WIDTH_KIND_WORK,
-            "工作面宽度表（mm）",
             "槽底宽 = 断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面），单侧工作面宽按管径取档",
             "四类管道按第一根管的管径（向百位取整）匹配管径档取单侧工作面宽；\n"
             "包封埋管 / 箱涵-管廊不分档、恒按工作面宽方式，取下方常驻文本框值。\n"
@@ -1060,7 +1058,6 @@ class WidthEditDialog(FramelessDialog):
         (
             "按沟槽总宽度计算",
             WIDTH_KIND_GROOVE_B,
-            "沟槽宽度表（mm）",
             "槽底宽直接取沟槽宽度表档位值，不再叠加工作面宽",
             "四类管道按管径匹配档位：槽底宽直接取表值；\n"
             "包封埋管 / 箱涵-管廊不受此口径影响，恒按 断面宽 + 2 ×（壁厚 + 工作面加宽 + 工作面）推算（下方常驻文本框）。\n"
@@ -1072,7 +1069,7 @@ class WidthEditDialog(FramelessDialog):
 
     def __init__(self, width_id: int, parent: QWidget | None = None) -> None:
         super().__init__(parent, "工作面宽原则编辑")
-        self.resize(1180, 560)
+        self.resize(1180, 600)
         self._width_id = width_id
         self._loading = False
         self._refreshing = False
@@ -1099,8 +1096,12 @@ class WidthEditDialog(FramelessDialog):
         name_row.addWidget(self._name, 1)
         root.addLayout(name_row)
 
-        # 计算方式：二选一的分段控件（旧版 grooveWidth 单选），选中段即取值口径；
-        # 两种口径的差别写在同一行右侧的说明里（分段控件只表达“选哪个”）
+        # 「开槽埋管」线框（与下方包封/箱涵面板同款圆角线框，标题在左上角）：
+        # 计算方式分段控件（旧版 grooveWidth 单选，选中段即取值口径）+ 口径
+        # 说明 + 四张管径档表都在框内；两种口径的差别写在分段控件右侧的说明里
+        trench_box = QGroupBox("开槽埋管")
+        trench_layout = QVBoxLayout(trench_box)
+        trench_layout.setSpacing(6)
         mode_row = QHBoxLayout()
         mode_row.setSpacing(10)
         mode_row.addWidget(self._build_mode_control())
@@ -1109,14 +1110,14 @@ class WidthEditDialog(FramelessDialog):
         # 说明永不参与撑宽：横向 sizeHint 忽略，窗口变窄时右侧截断而不是把窗体顶宽
         self._mode_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         mode_row.addWidget(self._mode_hint, 1)
-        root.addLayout(mode_row)
+        trench_layout.addLayout(mode_row)
 
-        # 堆叠页：只显示当前口径的宽度表；role=card 与旧 tab pane 的卡片外观一致
+        # 堆叠页：只显示当前口径的宽度表
         self._stack = QStackedWidget()
-        self._stack.setProperty("role", "card")
-        for _title, kind, table_title, _desc, _tip in self._MODES:
-            self._stack.addWidget(self._build_kind_page(kind, table_title))
-        root.addWidget(self._stack, 1)
+        for _title, kind, _desc, _tip in self._MODES:
+            self._stack.addWidget(self._build_kind_page(kind))
+        trench_layout.addWidget(self._stack, 1)
+        root.addWidget(trench_box, 1)
 
         # 包封埋管 / 箱涵-管廊（单值，不分档）：与分段控件同层级、堆叠页之外的
         # 常驻面板——无论选哪种计算方式，这两种构件的槽底宽都恒按工作面宽方式
@@ -1157,15 +1158,11 @@ class WidthEditDialog(FramelessDialog):
 
         self._set_mode(0)
 
-    def _build_kind_page(self, kind: str, table_title: str) -> QWidget:
-        """一个口径页：四张管径档表从左到右（GB 50268 数值整表预填）。"""
+    def _build_kind_page(self, kind: str) -> QWidget:
+        """一个口径页：四张管径档表从左到右（GB 50268 数值按管径范围预填）。"""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(6)
-        label = QLabel(table_title)
-        label.setProperty("role", "hint")
-        layout.addWidget(label)
 
         tables_row = QHBoxLayout()
         tables_row.setSpacing(8)
@@ -1214,7 +1211,7 @@ class WidthEditDialog(FramelessDialog):
         seg.setSpacing(2)
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
-        for index, (title, _kind, _table_title, _desc, tip) in enumerate(self._MODES):
+        for index, (title, _kind, _desc, tip) in enumerate(self._MODES):
             button = QPushButton(title)
             button.setProperty("role", "segment-btn")
             button.setCheckable(True)
@@ -1383,7 +1380,7 @@ class WidthEditDialog(FramelessDialog):
         if button is not None:
             button.setChecked(True)  # 互斥组内另一段自动取消选中
         self._stack.setCurrentIndex(index)
-        _title, _kind, _table_title, desc, tip = self._MODES[index]
+        _title, _kind, desc, tip = self._MODES[index]
         self._mode_hint.setText(desc)
         self._mode_hint.setToolTip(tip)
 
