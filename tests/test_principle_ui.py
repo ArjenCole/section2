@@ -359,6 +359,45 @@ def test_precipitation_measures_add_delete_and_type_change(qapp, project) -> Non
         dialog.close()
 
 
+def test_precipitation_dialog_height_fixed_and_six_rows(qapp, project) -> None:
+    """窗体高度按「6 行半」措施定一次后运行中不再变；超过 6 行时表格内部纵向滚动。"""
+    from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
+
+    dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        dialog.show()
+        for _ in range(3):
+            qapp.processEvents()
+        table = dialog._table
+        row_height = table.rowHeight(0)
+        # 前 6 行完整可见，下面还留半行（横向滚动条出现时也不吃掉这半行）
+        assert table.viewport().height() >= 6.5 * row_height
+        assert not table.verticalScrollBar().isVisible()
+        # 表格下边缘落在措施框线框以内（不会压到圆角线框上）
+        box = dialog._well_box
+        assert table.geometry().bottom() <= box.contentsRect().bottom()
+        height = dialog.height()
+        # 加到 9 行：窗体高度不变，表格出纵向滚动条，横向仍不出
+        for _ in range(4):
+            table.setCurrentCell(table.rowCount() - 1, 0)
+            dialog._insert_measure()
+            for _ in range(2):
+                qapp.processEvents()
+        assert table.rowCount() == 9
+        assert dialog.height() == height
+        assert table.verticalScrollBar().isVisible()
+        assert not table.horizontalScrollBar().isVisible()
+        # 删回 5 行：高度仍不变，滚动条消失
+        dialog._delete_measure_rows(list(range(5, 9)))
+        for _ in range(3):
+            qapp.processEvents()
+        assert table.rowCount() == 5
+        assert dialog.height() == height
+        assert not table.verticalScrollBar().isVisible()
+    finally:
+        dialog.close()
+
+
 def test_precipitation_double_click_opens_component_editor(qapp, project, monkeypatch) -> None:
     """双击「公式描述」打开构件编辑器（参数 + 公式），其它列不响应。"""
     from app.views.dialogs import principle_dialogs as mod

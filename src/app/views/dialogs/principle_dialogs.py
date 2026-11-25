@@ -120,8 +120,11 @@ _WIDTH_DN_CATEGORIES = (
 _DN_BUTTON_MIN_WIDTH = 34
 #: 降水措施表「公式描述」列的最小宽度：可视区再窄也留这么多（宁可出横向滚动条）
 _DESC_MIN_WIDTH = 150
-#: 降水措施表最多按内容定高的行数：再多就让表格内部纵向滚动（窗体不再长高）
-_MEASURE_TABLE_MAX_ROWS = 10
+#: 降水措施表的可见行数：6 行完整可见 + 半行余量，超出的行在表格内部纵向滚动
+#: （窗体高度运行中不变，见 PrecipitationEditDialog._fit_panel_heights）
+_MEASURE_ROWS_VISIBLE = 6.5
+#: 降水描述区固定占几行（行数再多也不撑高窗体；超出的文字用悬停提示看全文）
+_DESC_AREA_LINES = 3
 #: 措施类型下拉框文字 → 井型键（表格里选中哪一行就用哪种措施）
 _MEASURE_KEY_BY_LABEL: dict[str, str] = {
     label: key for key, label in PRECIPITATION_LABELS.items()
@@ -1757,7 +1760,8 @@ class PrecipitationEditDialog(FramelessDialog):
     下方实时给出挖填方 + 降水描述（一段正常文字，随窗体宽度自动换行，见
     :func:`precipitation_text`），措施表编辑与挖填类型面板调整选项都即时刷新
     （_describe_change / _excavation_changed，挖填类型用面板当前值预览，确认才
-    落库）；两面板高度以措施表内容为准（_fit_panel_heights），下缘对齐。
+    落库）；措施表定高为 6 行（_fit_panel_heights），行数再多就在表格内部纵向
+    滚动，窗体高度运行中不变；两面板下缘对齐。
 
     v11 起「坞塝回填」的「至管顶50cm」与「至管顶标高」合并为「至管顶」：
     选中时下拉框变短、右侧出现管顶以上高度（cm）输入框，填多少 cm 就按多少
@@ -1773,6 +1777,8 @@ class PrecipitationEditDialog(FramelessDialog):
         self.resize(910, 505)
         self._precipitation_id = precipitation_id
         self._loading = False
+        self._height_fitted = False
+        self._box_height: int | None = None
         self._build_ui()
         self._fill()
 
@@ -1787,6 +1793,8 @@ class PrecipitationEditDialog(FramelessDialog):
 
         其余列各有定宽（埋深 / 范围等宽、措施下拉框、按钮列），可视区减去它们
         就是描述列的宽；过窄时钳到最小可读宽度（那时宁可出横向滚动条）。
+        纵向滚动条宽始终预留：行数超过表格定高时会出现纵向滚动条、可视区变窄，
+        预留后两种状态都刚好塞满，不会因滚动条出现而再冒出横向滚动条。
         """
         table = self._table
         others = sum(
@@ -1794,28 +1802,53 @@ class PrecipitationEditDialog(FramelessDialog):
             for column in range(table.columnCount())
             if column != self._COL_DESC
         )
-        remaining = table.viewport().width() - others
+        reserved = table.verticalScrollBar().sizeHint().width()
+        remaining = table.viewport().width() - others - reserved
         table.setColumnWidth(self._COL_DESC, max(_DESC_MIN_WIDTH, remaining))
 
     def _fit_panel_heights(self) -> None:
-        """两个面板的高度以措施表内容为准，下缘对齐。
+        """措施框定高为「6 行半表格 + 边框标题」；窗体高度只在首次显示时定一次。
 
-        措施表定高 = 表头 + 行（超过 _MEASURE_TABLE_MAX_ROWS 行时表内滚动），
-        出横向滚动条时再让出滚动条高度；措施面板定高 = 表格实高 + 面板边框 /
-        标题开销；同排的挖填类型面板被布局拉到同高，表单不足处留一点空白
-        （下缘对齐）。窗体高度随即收口到内容实需。
+        首次先按 6.5 行（实际行高）定表格高，再量出措施框整体高（含边框 / 标题 /
+        边距）并锁死；随后表格**不再自己定高**，改由布局撑满框的内容区——表格
+        下边缘永远落在圆角框线以内，不会压到线框上。行数超过可见行数时表格内部
+        纵向滚动，窗体高度运行中不随增删行跳动。
         """
         table = self._table
-        scrollbar = table.horizontalScrollBar()
-        extra = scrollbar.height() if scrollbar.isVisible() else 0
-        rows = min(table.rowCount(), _MEASURE_TABLE_MAX_ROWS)
-        table.setFixedHeight(
-            table.horizontalHeader().height()
-            + rows * table.verticalHeader().defaultSectionSize()
-            + extra
-        )
-        self._well_box.setFixedHeight(self._well_box.sizeHint().height())
-        self.resize(self.width(), max(self.sizeHint().height(), self.minimumSizeHint().height()))
+        if self._box_height is None:
+            row_height = (
+                table.rowHeight(0)
+                if table.rowCount()
+                else table.verticalHeader().defaultSectionSize()
+            )
+            # 横向滚动条高度始终预留：滚动条可能在本轮布局之后才出现
+            reserve = table.horizontalScrollBar().sizeHint().height()
+            table.setFixedHeight(
+                table.horizontalHeader().height()
+                + int(round(_MEASURE_ROWS_VISIBLE * row_height))
+                + 2 * table.frameWidth()
+                + reserve
+            )
+            layout = self._well_box.layout()
+            if layout is not None:
+                layout.activate()  # 让 sizeHint 按表格定高算出来
+            self._box_height = self._well_box.sizeHint().height()
+            self._well_box.setFixedHeight(self._box_height)
+            # 框高锁死后，表格改随布局撑满（不越界），纵向策略要能伸长
+            policy = table.sizePolicy()
+            policy.setVerticalPolicy(QSizePolicy.Policy.Expanding)
+            table.setSizePolicy(policy)
+            table.setMinimumHeight(0)
+            table.setMaximumHeight(16_777_215)
+            if layout is not None:
+                layout.activate()
+        self._well_box.setFixedHeight(self._box_height)
+        if not self._height_fitted:
+            # 窗体高度按「6 行半 + 挖填类型面板 + 描述 + 按钮」定一次后锁死
+            self._height_fitted = True
+            self.resize(
+                self.width(), max(self.sizeHint().height(), self.minimumSizeHint().height())
+            )
         self._fit_desc_column()  # 定高后可视区才最终确定
 
     # ------------------------------------------------------------------ 界面
@@ -1883,6 +1916,10 @@ class PrecipitationEditDialog(FramelessDialog):
         self._describe.setProperty("role", "hint")
         self._describe.setWordWrap(True)
         self._describe.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        # 描述区定高：措施行增多时文字变长也不撑高窗体（全文见悬停提示）
+        self._describe.setFixedHeight(
+            self._describe.fontMetrics().lineSpacing() * _DESC_AREA_LINES + 6
+        )
         root.addWidget(self._describe)
 
         button_row = QHBoxLayout()
@@ -1986,9 +2023,11 @@ class PrecipitationEditDialog(FramelessDialog):
     def _update_describe(self) -> None:
         precipitation = self._precipitation()
         if precipitation is not None:
-            self._describe.setText(
-                precipitation_text(precipitation, excavation=self._excavation_preview())
+            text = precipitation_text(
+                precipitation, excavation=self._excavation_preview()
             )
+            self._describe.setText(text)
+            self._describe.setToolTip(text)
 
     def _precipitation(self) -> PcpPrecipitation | None:
         return orm.session().get(PcpPrecipitation, self._precipitation_id)
