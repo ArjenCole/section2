@@ -796,7 +796,7 @@ def test_width_dialog_special_single_value_boxes(qapp, project) -> None:
 
 def test_width_dialog_dn_tier_rows(qapp, project) -> None:
     """管径档表：默认按 GB 50268 数值压缩成管径范围档（刚性接口 4 档）；
-    + 加档取末行 +100、范围列自下一行推算、至少保留一档。"""
+    + 加档取末行 +100、宽度沿用末行、范围列自下一行推算、至少保留一档。"""
     from app.core.models import base as orm
     from app.core.models.models import WIDTH_KIND_WORK, WidthItem
     from sqlalchemy import select
@@ -829,10 +829,11 @@ def test_width_dialog_dn_tier_rows(qapp, project) -> None:
             "900",
         ]
 
-        # 加档：管径 = 1600 + 100，范围列随之更新
+        # 加档：管径 = 1600 + 100，宽度沿用末行 900，范围列随之更新
         dialog._add_depth_row(table)
         assert table.rowCount() == 5
         assert table.item(4, dialog._COL_DN).text() == "1700"
+        assert table.item(4, dialog._COL_WIDTH).text() == "900"
         assert table.item(4, dialog._COL_RANGE).text() == "+∞"
 
         # 首行管径只读
@@ -860,13 +861,14 @@ def test_width_dialog_dn_tier_rows(qapp, project) -> None:
     finally:
         dialog.close()
 
-    # 重开：删档后首行管径归 0（首行恒 0 的表语义）；至少保留一档
+    # 重开：加档宽度有值已落库（共 5 档）；删档后首行管径归 0（首行恒 0
+    # 的表语义）；至少保留一档
     dialog = WidthEditDialog(width.id)
     try:
         table = dialog._tables[WIDTH_KIND_WORK][0][0]
-        assert table.rowCount() == 4
+        assert table.rowCount() == 5
         dialog._delete_depth_row(table, 0)
-        assert table.rowCount() == 3
+        assert table.rowCount() == 4
         # 原第二档（DN600）变成首行：管径归 0、范围 = 1100
         assert table.item(0, dialog._COL_DN).text() == "0"
         assert table.item(0, dialog._COL_RANGE).text() == "1100"
