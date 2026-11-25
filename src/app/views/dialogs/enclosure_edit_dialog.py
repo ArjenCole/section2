@@ -14,6 +14,8 @@
   Delete 删除（全删时提示“至少需要一种围护做法。”）；
 * 埋深 / 范围是同一段区间的两个端点：范围列 = 下一行的埋深（末行 +∞ 只读），
   改范围与改下一行的埋深等价，编辑哪一格另一格都跟着变（_apply_range_edit）；
+  两列都先校验再写模型——必须是数字且逐行递增，否则提示上下界并还原
+  （_apply_depth_edit）；
 * 拖动行调整做法顺序：一次只拖按下的那一行（多选时也一样），落点线画在插入
   位置，松手后按新顺序重排 order_no，并把原有的一组埋深阈值升序贴回去
   （首行恒 0，与只读首行一致；阈值与顺序同向，否则「范围」列倒挂、计算取错）；
@@ -49,8 +51,12 @@ from app.views.dialogs.principle_dialogs import (
     describe_component,
 )
 from app.views.widgets.cell_fill_table import CellFillTable
-from app.views.widgets.frameless_dialog import FramelessDialog, FramelessMessageBox
-from app.views.widgets.merged_header import MergedHeaderCell
+from app.views.widgets.frameless_dialog import (
+    FramelessDialog,
+    FramelessMessageBox,
+    warn_later,
+)
+from app.views.widgets.merged_header import MergedHeaderCell, range_order_error, range_value
 from app.views.widgets.platform_buttons import (
     CANCEL_TEXT,
     OK_TEXT,
@@ -279,32 +285,84 @@ class EnclosureEditDialog(FramelessDialog):
         if self._loading:
             return
         if column == _COL_DEPTH and row > 0:
-            work = self._work_at(row)
-            item = self._work_table.item(row, _COL_DEPTH)
-            if work is None or item is None:
-                return
-            try:
-                work.min_depth = float(item.text())
-            except ValueError:
-                pass
-            self._fill()
+            self._apply_depth_edit(row)
         elif column == _COL_RANGE:
             self._apply_range_edit(row)
+
+    def _apply_depth_edit(self, row: int) -> None:
+        """埋深编辑：必须是数字、且落在上一行与下一行之间，否则提示并还原。
+
+        区间端点逐行递增（本行埋深 < 本行范围 = 下一行埋深），所以填大了会把
+        「范围」列顶成倒挂；这里先校验，不合格就不写模型、把该格改回模型值。
+        """
+        enclosure = self._enclosure()
+        works = enclosure.works_sorted() if enclosure else []
+        item = self._work_table.item(row, _COL_DEPTH)
+        if item is None or not 0 < row < len(works):
+            self._fill()
+            return
+        lower = works[row - 1].min_depth
+        upper = works[row + 1].min_depth if row + 1 < len(works) else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "埋深必须是数字。"
+        elif value <= lower or (upper is not None and value >= upper):
+            error = range_order_error(
+                "埋深",
+                lower=lower,
+                lower_hint="上一行的埋深",
+                upper=upper,
+                upper_hint="本行的范围",
+            )
+        if error is not None:
+            self._reject_cell(item, f"{works[row].min_depth:g}", error)
+            return
+        works[row].min_depth = value
+        self._fill()
 
     def _apply_range_edit(self, row: int) -> None:
         """范围列编辑 = 改**下一行**的埋深（「范围」就是下一行的起点）。
 
         两格是同一个阈值的两种看法：改上面一行的范围，下面一行的埋深跟着变。
-        末行「+∞」只读、进不到这里；填的不是数字时按模型重填（等于撤销）。
+        末行「+∞」只读、进不到这里；不是数字或越界时提示并把该格改回模型值。
         """
+        enclosure = self._enclosure()
+        works = enclosure.works_sorted() if enclosure else []
         item = self._work_table.item(row, _COL_RANGE)
-        next_work = self._work_at(row + 1)
-        if item is not None and next_work is not None:
-            try:
-                next_work.min_depth = float(item.text())
-            except ValueError:
-                pass
+        if item is None or not 0 <= row < len(works) - 1:
+            self._fill()
+            return
+        lower = works[row].min_depth
+        upper = works[row + 2].min_depth if row + 2 < len(works) else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "范围必须是数字。"
+        elif value <= lower or (upper is not None and value >= upper):
+            error = range_order_error(
+                "范围",
+                lower=lower,
+                lower_hint="本行的埋深",
+                upper=upper,
+                upper_hint="下一行的范围",
+            )
+        if error is not None:
+            self._reject_cell(item, f"{works[row + 1].min_depth:g}", error)
+            return
+        works[row + 1].min_depth = value
         self._fill()
+
+    def _reject_cell(self, item: QTableWidgetItem, text: str, error: str) -> None:
+        """校验没过：把该格改回原值，并提示原因（延后到编辑结束再弹窗）。"""
+        self._loading = True
+        try:
+            item.setText(text)
+        finally:
+            self._loading = False
+        # 不能在单元格提交的调用栈里弹模态框（编辑器还没收起来，焦点切换会
+        # 再提交一次同样的非法值）：延到下一轮事件循环
+        warn_later(self, "埋深范围", error)
 
     def _on_cell_double_clicked(self, row: int, column: int) -> None:
         if self._loading or row < 0:

@@ -79,8 +79,16 @@ from app.core.models.models import (
 from app.services import project_io
 from app.services.steel_products import SteelProduct, kind_for_param, products_of
 from app.views.widgets.cell_fill_table import CellFillTable
-from app.views.widgets.frameless_dialog import FramelessDialog, FramelessMessageBox
-from app.views.widgets.merged_header import MergedHeaderCell
+from app.views.widgets.frameless_dialog import (
+    FramelessDialog,
+    FramelessMessageBox,
+    warn_later,
+)
+from app.views.widgets.merged_header import (
+    MergedHeaderCell,
+    range_order_error,
+    range_value,
+)
 from app.views.widgets.platform_buttons import (
     CANCEL_TEXT,
     OK_TEXT,
@@ -1324,35 +1332,53 @@ class WidthEditDialog(FramelessDialog):
 
         范围列除末行「+∞」外都可编辑——它就是下一行的管径，改哪一格另一格
         都跟着变（见 :meth:`_on_depth_cell_changed`）。
+
+        本方法会改单元格文字（再发 itemChanged）：全程按“程序性刷新”处理
+        （``_refreshing``，save/restore 兼容嵌套），推算出来的值不再当成用户
+        编辑去校验。
         """
-        for row in range(table.rowCount()):
-            dn_item = table.item(row, self._COL_DN)
-            if dn_item is None:
-                dn_item = QTableWidgetItem()
-                table.setItem(row, self._COL_DN, dn_item)
-            if row == 0:
-                dn_item.setText("0")
-                dn_item.setFlags(dn_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            else:
-                dn_item.setFlags(dn_item.flags() | Qt.ItemFlag.ItemIsEditable)
-            next_dn = (
-                self._cell_float(table.item(row + 1, self._COL_DN))
-                if row + 1 < table.rowCount()
-                else None
-            )
-            range_item = table.item(row, self._COL_RANGE)
-            if range_item is None:
-                range_item = QTableWidgetItem()
-                table.setItem(row, self._COL_RANGE, range_item)
-            if next_dn is None:
-                # 末行范围恒 +∞（没有下一档），只读
-                range_item.setText("+∞")
-                range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                range_item.setToolTip("")
-            else:
-                range_item.setText(f"{next_dn:g}")
-                range_item.setFlags(range_item.flags() | Qt.ItemFlag.ItemIsEditable)
-                range_item.setToolTip("双击编辑：等于下一行的管径")
+        was_refreshing = self._refreshing
+        self._refreshing = True
+        try:
+            for row in range(table.rowCount()):
+                dn_item = table.item(row, self._COL_DN)
+                if dn_item is None:
+                    dn_item = QTableWidgetItem()
+                    table.setItem(row, self._COL_DN, dn_item)
+                if row == 0:
+                    dn_item.setText("0")
+                    dn_item.setFlags(dn_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                else:
+                    dn_item.setFlags(dn_item.flags() | Qt.ItemFlag.ItemIsEditable)
+                next_dn = (
+                    self._cell_float(table.item(row + 1, self._COL_DN))
+                    if row + 1 < table.rowCount()
+                    else None
+                )
+                range_item = table.item(row, self._COL_RANGE)
+                if range_item is None:
+                    range_item = QTableWidgetItem()
+                    table.setItem(row, self._COL_RANGE, range_item)
+                if next_dn is None:
+                    # 末行范围恒 +∞（没有下一档），只读
+                    range_item.setText("+∞")
+                    range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    range_item.setToolTip("")
+                else:
+                    range_item.setText(f"{next_dn:g}")
+                    range_item.setFlags(range_item.flags() | Qt.ItemFlag.ItemIsEditable)
+                    range_item.setToolTip("双击编辑：等于下一行的管径")
+        finally:
+            self._refreshing = was_refreshing
+
+    def _set_item_text(self, item: QTableWidgetItem, text: str) -> None:
+        """程序性改单元格文字：不触发编辑校验（也不重入范围重算）。"""
+        was_refreshing = self._refreshing
+        self._refreshing = True
+        try:
+            item.setText(text)
+        finally:
+            self._refreshing = was_refreshing
 
     def _on_depth_cell_changed(self, table: _DepthTable, row: int, column: int) -> None:
         if self._loading or self._refreshing:
@@ -1362,31 +1388,73 @@ class WidthEditDialog(FramelessDialog):
             return
         if column != self._COL_DN:
             return
-        self._refreshing = True
-        try:
+        self._apply_dn_edit(table, row)
+
+    def _apply_dn_edit(self, table: _DepthTable, row: int) -> None:
+        """管径编辑：必须是数字、且落在上一档与下一档之间，否则提示并还原。
+
+        档位逐档递增（本档管径 < 本档范围 = 下一档管径）；填大了会把「范围」
+        列顶成倒挂。表里没有模型，本档管径的旧值就是**上一行的范围**文字。
+        """
+        item = table.item(row, self._COL_DN)
+        previous_range = table.item(row - 1, self._COL_RANGE) if row > 0 else None
+        if item is None or row == 0 or previous_range is None:
             self._refresh_ranges(table)
-        finally:
-            self._refreshing = False
+            return
+        lower = self._cell_float(table.item(row - 1, self._COL_DN))
+        next_item = table.item(row + 1, self._COL_DN) if row + 1 < table.rowCount() else None
+        upper = self._cell_float(next_item) if next_item is not None else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "管径必须是数字。"
+        elif value <= lower or (upper is not None and value >= upper):
+            error = range_order_error(
+                "管径",
+                lower=lower,
+                lower_hint="上一档的管径",
+                upper=upper,
+                upper_hint="本档的范围",
+            )
+        if error is not None:
+            warn_later(self, "管径范围", error)
+            # 上一行的范围就是本档管径的旧值（范围列还没重算）
+            self._set_item_text(item, previous_range.text())
+        else:
+            self._set_item_text(item, f"{value:g}")  # 顺手去掉多余空格 / 小数尾零
+        self._refresh_ranges(table)
 
     def _apply_range_edit(self, table: _DepthTable, row: int) -> None:
         """范围列编辑 = 改**下一行**的管径（「范围」就是下一行的起点）。
 
-        末行「+∞」只读、进不到这里；填的不是数字时按模型重算（等于撤销）。
+        末行「+∞」只读、进不到这里；不是数字或越界时提示并还原（不写下一档）。
         """
-        next_item = table.item(row + 1, self._COL_DN) if row + 1 < table.rowCount() else None
         item = table.item(row, self._COL_RANGE)
-        self._refreshing = True
-        try:
-            if item is not None and next_item is not None:
-                try:
-                    value = float(item.text())
-                except ValueError:
-                    pass  # 非法输入：下面的 _refresh_ranges 按管径重算，等于撤销
-                else:
-                    next_item.setText(f"{value:g}")
+        next_item = table.item(row + 1, self._COL_DN) if row + 1 < table.rowCount() else None
+        if item is None or next_item is None:
             self._refresh_ranges(table)
-        finally:
-            self._refreshing = False
+            return
+        lower = self._cell_float(table.item(row, self._COL_DN))
+        next_next = table.item(row + 2, self._COL_DN) if row + 2 < table.rowCount() else None
+        upper = self._cell_float(next_next) if next_next is not None else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "范围必须是数字。"
+        elif value <= lower or (upper is not None and value >= upper):
+            error = range_order_error(
+                "范围",
+                lower=lower,
+                lower_hint="本档的管径",
+                upper=upper,
+                upper_hint="下一档的范围",
+            )
+        if error is not None:
+            warn_later(self, "管径范围", error)
+            self._refresh_ranges(table)  # 按管径重算范围列，等于撤销
+            return
+        self._set_item_text(next_item, f"{value:g}")
+        self._refresh_ranges(table)
 
     # ------------------------------------------------------------------ 数据
     def _width(self) -> PcpWidth | None:
@@ -1873,32 +1941,122 @@ class PrecipitationEditDialog(FramelessDialog):
         finally:
             self._loading = False
 
+    def _enabled_rows(self) -> list[int]:
+        """已选用的行号（埋深 / 范围列只在已选用行之间有值）。"""
+        rows = []
+        for row in range(self._table.rowCount()):
+            check = self._table.item(row, self._COL_ENABLED)
+            if check is not None and check.checkState() == Qt.CheckState.Checked:
+                rows.append(row)
+        return rows
+
+    def _depth_value(self, row: int) -> float | None:
+        """该行埋深的数值；未选用（“-”）或非数字返回 None。"""
+        item = self._table.item(row, self._COL_DEPTH)
+        return range_value(item.text()) if item is not None else None
+
+    def _apply_depth_edit(self, row: int) -> None:
+        """埋深编辑：必须是数字、且落在上一已选用行与下一已选用行之间。
+
+        区间端点逐行递增（本行埋深 < 本行范围 = 下一已选用行埋深）；填大了会把
+        「范围」列顶成倒挂。不合格时提示并还原成库里的值（本次编辑还没写库）。
+        """
+        rows = self._enabled_rows()
+        item = self._table.item(row, self._COL_DEPTH)
+        if item is None or row not in rows:
+            return
+        index = rows.index(row)
+        lower = self._depth_value(rows[index - 1]) if index else None
+        upper = self._depth_value(rows[index + 1]) if index + 1 < len(rows) else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "埋深必须是数字。"
+        elif value < 0:
+            # 库内用负深度表示“该井型不启用”，填负数会被静默当成未选用
+            error = "埋深不能小于 0。"
+        elif (lower is not None and value <= lower) or (
+            upper is not None and value >= upper
+        ):
+            error = range_order_error(
+                "埋深",
+                lower=lower,
+                lower_hint="上一已选用行的埋深",
+                upper=upper,
+                upper_hint="本行的范围",
+            )
+        if error is not None:
+            warn_later(self, "埋深范围", error)
+            self._restore_depth(row)
+            return
+        self._loading = True
+        try:
+            item.setText(f"{value:g}")  # 顺手去掉多余空格 / 小数尾零
+        finally:
+            self._loading = False
+
+    def _restore_depth(self, row: int) -> None:
+        """把该行埋深还原成库里的值（本次编辑还没写库，库内仍是上一次的）。"""
+        precipitation = self._precipitation()
+        item = self._table.item(row, self._COL_DEPTH)
+        if precipitation is None or item is None or row >= len(self._ROWS):
+            return
+        _enabled, elevation, _gap, _sides = precipitation_enabled(
+            self._ROWS[row], precipitation
+        )
+        self._loading = True
+        try:
+            item.setText(f"{elevation:g}" if elevation >= 0 else "-")
+        finally:
+            self._loading = False
+
     def _apply_range_edit(self, row: int) -> None:
         """范围列编辑 = 改**下一已选用行**的埋深（范围就是那一行的起点）。
 
-        只认数字；填的不是数字时按埋深重算（等于撤销）。「+∞」与未选用行的
-        「-」都只读，进不到这里。
+        不是数字或越界时提示并还原（调用方的 _refresh_range 按埋深重算）。
+        「+∞」与未选用行的「-」都只读，进不到这里。
         """
         item = self._table.item(row, self._COL_RANGE)
         if item is None:
             return
-        try:
-            value = float(item.text())
-        except ValueError:
-            return  # 非法输入：调用方的 _refresh_range 会按埋深重算，等于撤销
-        for below in range(row + 1, self._table.rowCount()):
-            check = self._table.item(below, self._COL_ENABLED)
-            if check is None or check.checkState() != Qt.CheckState.Checked:
-                continue
-            depth_item = self._table.item(below, self._COL_DEPTH)
-            if depth_item is not None:
-                depth_item.setText(f"{value:g}")
+        rows = self._enabled_rows()
+        if row not in rows:
             return
+        index = rows.index(row)
+        below = rows[index + 1] if index + 1 < len(rows) else None
+        own = self._depth_value(row)
+        lower = 0.0 if own is None else own
+        upper = self._depth_value(rows[index + 2]) if index + 2 < len(rows) else None
+        value = range_value(item.text())
+        error = None
+        if value is None:
+            error = "范围必须是数字。"
+        elif below is None or value <= lower or (upper is not None and value >= upper):
+            error = range_order_error(
+                "范围",
+                lower=lower,
+                lower_hint="本行的埋深",
+                upper=upper,
+                upper_hint="下一已选用行的范围",
+            )
+        if error is not None:
+            warn_later(self, "埋深范围", error)
+            return  # 调用方的 _refresh_range 按埋深重算，等于撤销
+        depth_item = self._table.item(below, self._COL_DEPTH)
+        if depth_item is not None:
+            self._loading = True
+            try:
+                depth_item.setText(f"{value:g}")
+            finally:
+                self._loading = False
 
     def _describe_change(self, item: QTableWidgetItem | None = None) -> None:
-        if item is not None and item.column() == self._COL_RANGE and not self._loading:
-            # 改范围 = 改下一已选用行的埋深（会再触发一次本槽，列是埋深）
-            self._apply_range_edit(item.row())
+        if item is not None and not self._loading:
+            if item.column() == self._COL_RANGE:
+                # 改范围 = 改下一已选用行的埋深（会再触发一次本槽，列是埋深）
+                self._apply_range_edit(item.row())
+            elif item.column() == self._COL_DEPTH:
+                self._apply_depth_edit(item.row())
         self._refresh_range()
         self._apply_rows()
         self._update_describe()

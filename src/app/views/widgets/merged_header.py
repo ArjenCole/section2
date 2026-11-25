@@ -17,11 +17,17 @@ Qt 的 QHeaderView 不支持列头合并（``QTableView.setSpan`` 只作用于�
 端点，所以宽度取齐（:meth:`MergedHeaderCell.equalize_widths`，之后拖任一列的
 边界另一列跟着同宽），像一格一样对称。
 
+区间端点必须**逐行递增**（本行起点 < 本行终点 = 下一行起点），所以两列都做
+数值与顺序校验（:func:`range_value` / :func:`range_order_error`）：填的不是
+数字、或越出上一行 / 下一行时，各窗体提示一句并把单元格还原。
+
 列宽拖动、横向滚动、表头改高、列显隐都会重新摆放；表格重建表头
 （``setHorizontalHeaderLabels``）不影响本控件（按列号定位，与表头文字无关）。
 """
 
 from __future__ import annotations
+
+import math
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer
@@ -41,6 +47,36 @@ def merged_range_text(first_text: str) -> str:
     """
     base, _, unit = first_text.rpartition(" ")
     return f"{base}范围 {unit}" if base else f"{first_text}范围"
+
+
+def range_value(text: str) -> float | None:
+    """区间端点文字 → 有限数值；空 / 非数字 / nan / inf 返回 None。
+
+    用 ``float`` 解析（容忍前后空格），但 ``nan`` 与 ``inf`` 一律当非法：前者
+    与任何数比较都是 False，会绕过递增校验写进表里。
+    """
+    try:
+        value = float(text.strip())
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def range_order_error(
+    subject: str,
+    *,
+    lower: float | None,
+    lower_hint: str,
+    upper: float | None,
+    upper_hint: str,
+) -> str:
+    """区间端点越界时的提示：把具体的上下界写进去（数值按 g 格式）。"""
+    bounds = []
+    if lower is not None:
+        bounds.append(f"大于{lower_hint}（{lower:g}）")
+    if upper is not None:
+        bounds.append(f"小于{upper_hint}（{upper:g}）")
+    return f"{subject}必须" + "、".join(bounds) + "。"
 
 
 class MergedHeaderCell(QObject):

@@ -765,6 +765,16 @@ class FramelessMessageBox(FramelessDialog):
         box.exec()
 
 
+def warn_later(parent: QWidget, title: str, text: str) -> None:
+    """延后一轮事件循环再弹警告（表格单元格校验失败时用）。
+
+    单元格提交（``cellChanged``）发生在表格 delegate 的 ``setModelData`` 调用栈
+    里，编辑器这时还没收起来；在这里直接 ``exec()`` 一个模态框，模态框抢焦点
+    会让编辑器再提交一次同样的值。延到编辑结束之后再弹。
+    """
+    QTimer.singleShot(0, parent, lambda: FramelessMessageBox.warning(parent, title, text))
+
+
 class FramelessInputDialog(FramelessDialog):
     """无边框文本输入对话框（QInputDialog.getText 的自绘替代，API 一致）。"""
 

@@ -372,7 +372,7 @@ def test_enclosure_dialog_cancel_discards_work_edits(qapp, project) -> None:
     try:
         dialog._insert_work()  # 追加做法（未落库）
         dialog._insert_work()  # 再追加一条（未落库）
-        dialog._work_table.item(1, 0).setText("9.5")  # 改中间行埋深（未落库）
+        dialog._work_table.item(1, 0).setText("5")  # 改中间行埋深（未落库）
         dialog._delete_work_rows([1])  # 删中间行（未落库）
         assert works_snapshot() != before  # 编辑期间会话里已生效
         dialog.reject()  # 取消修改 → 回滚
@@ -1055,43 +1055,70 @@ def test_range_columns_equal_width(qapp, project) -> None:
         precipitation.close()
 
 
-def test_enclosure_range_cell_edits_next_row_depth(qapp, project) -> None:
-    """围护做法表：改第 r 行范围 = 改第 r+1 行埋深（末行 +∞ 只读）。"""
+def test_enclosure_range_cell_edits_next_row_depth(qapp, project, monkeypatch) -> None:
+    """围护做法表：改第 r 行范围 = 改第 r+1 行埋深（末行 +∞ 只读）；
+    非数字 / 越界（会倒挂）时提示并还原。"""
     from PySide6.QtCore import Qt
 
     from app.views.dialogs.enclosure_edit_dialog import EnclosureEditDialog
 
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "app.views.dialogs.enclosure_edit_dialog.FramelessMessageBox.warning",
+        lambda *args, **_kwargs: warnings.append(args[2] if len(args) > 2 else ""),
+    )
     dialog = EnclosureEditDialog(project_io.enclosures()[0].id)
     try:
         dialog.show()
         qapp.processEvents()
-        # 默认只有一种做法（范围恒 +∞）；加一种才有可编辑的范围格
+        # 默认只有一种做法（范围恒 +∞）；加两种才有可编辑的范围格与上下界
+        dialog._insert_work()
         dialog._insert_work()
         qapp.processEvents()
         table = dialog._work_table
-        assert table.rowCount() == 2
+        assert table.rowCount() == 3
+        assert [table.item(row, 0).text() for row in range(3)] == ["0", "3.5", "7"]
         assert table.item(0, 1).text() == table.item(1, 0).text()  # 范围 = 下一行埋深
         assert table.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable
-        assert not table.item(1, 1).flags() & Qt.ItemFlag.ItemIsEditable  # 末行 +∞
+        assert not table.item(2, 1).flags() & Qt.ItemFlag.ItemIsEditable  # 末行 +∞
         # 改第一行的范围 → 第二行埋深联动，第一行范围随之显示新值
-        table.item(0, 1).setText("7.5")
-        assert table.item(1, 0).text() == "7.5"
-        assert table.item(0, 1).text() == "7.5"
-        # 填的不是数字：按模型重填（等于撤销）
+        table.item(0, 1).setText("5")
+        assert table.item(1, 0).text() == "5"
+        assert table.item(0, 1).text() == "5"
+        # 越界（大于下一行的范围 7）→ 提示并还原
+        table.item(0, 1).setText("8")
+        qapp.processEvents()  # 提示延到下一轮事件循环
+        assert warnings and "范围必须" in warnings[-1] and "小于" in warnings[-1]
+        assert table.item(0, 1).text() == "5"
+        assert table.item(1, 0).text() == "5"
+        # 埋深同理：填到下一行范围之外 → 提示并还原
+        table.item(1, 0).setText("9")
+        qapp.processEvents()
+        assert warnings and "埋深必须" in warnings[-1]
+        assert table.item(1, 0).text() == "5"
+        # 填的不是数字：提示并还原
         table.item(0, 1).setText("abc")
-        assert table.item(0, 1).text() == "7.5"
-        assert table.item(1, 0).text() == "7.5"
+        qapp.processEvents()
+        assert warnings and "数字" in warnings[-1]
+        assert table.item(0, 1).text() == "5"
+        assert table.item(1, 0).text() == "5"
     finally:
         dialog.reject()
 
 
-def test_width_dialog_range_cell_edits_next_row_dn(qapp, project) -> None:
-    """管径档表：改第 r 行范围 = 改第 r+1 行管径；末行 +∞ 只读。"""
+def test_width_dialog_range_cell_edits_next_row_dn(qapp, project, monkeypatch) -> None:
+    """管径档表：改第 r 行范围 = 改第 r+1 行管径；末行 +∞ 只读；
+    非数字 / 越界（会倒挂）时提示并还原。"""
     from PySide6.QtCore import Qt
 
     from app.core.models.models import WIDTH_KIND_WORK
     from app.views.dialogs.principle_dialogs import WidthEditDialog
 
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "app.views.dialogs.principle_dialogs.FramelessMessageBox.warning",
+        lambda *args, **_kwargs: warnings.append(args[2] if len(args) > 2 else ""),
+    )
     dialog = WidthEditDialog(project_io.width_principles()[0].id)
     try:
         dialog.show()
@@ -1112,19 +1139,38 @@ def test_width_dialog_range_cell_edits_next_row_dn(qapp, project) -> None:
         table.item(1, dialog._COL_RANGE).setText("1500")
         assert table.item(2, dialog._COL_DN).text() == "1500"
         assert table.item(1, dialog._COL_RANGE).text() == "1500"
-        # 填的不是数字：按管径重算（等于撤销）
+        # 越界（大于下一档的范围 1600）→ 提示并还原
+        table.item(1, dialog._COL_RANGE).setText("1700")
+        qapp.processEvents()  # 提示延到下一轮事件循环
+        assert warnings and "范围必须" in warnings[-1]
+        assert table.item(1, dialog._COL_RANGE).text() == "1500"
+        assert table.item(2, dialog._COL_DN).text() == "1500"
+        # 管径同理：填到本档范围之外 → 提示并还原成上一行的范围（旧管径）
+        table.item(2, dialog._COL_DN).setText("1700")
+        qapp.processEvents()
+        assert warnings and "管径必须" in warnings[-1]
+        assert table.item(2, dialog._COL_DN).text() == "1500"
+        # 填的不是数字：提示并还原
         table.item(0, dialog._COL_RANGE).setText("abc")
+        qapp.processEvents()
+        assert warnings and "数字" in warnings[-1]
         assert table.item(0, dialog._COL_RANGE).text() == "700"
     finally:
         dialog.reject()
 
 
-def test_precipitation_range_cell_edits_next_enabled_row(qapp, project) -> None:
-    """井型表：改第 r 行范围 = 改下一已选用行的埋深；+∞ 与未选用行的 - 只读。"""
+def test_precipitation_range_cell_edits_next_enabled_row(qapp, project, monkeypatch) -> None:
+    """井型表：改第 r 行范围 = 改下一已选用行的埋深；+∞ 与未选用行的 - 只读；
+    非数字 / 越界（会倒挂）时提示并还原。"""
     from PySide6.QtCore import Qt
 
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        "app.views.dialogs.principle_dialogs.FramelessMessageBox.warning",
+        lambda *args, **_kwargs: warnings.append(args[2] if len(args) > 2 else ""),
+    )
     dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
     try:
         dialog.show()
@@ -1139,6 +1185,22 @@ def test_precipitation_range_cell_edits_next_enabled_row(qapp, project) -> None:
         table.item(0, 3).setText("4")
         assert table.item(1, 2).text() == "4"
         assert table.item(0, 3).text() == "4"
+        # 越界（大于下一已选用行的范围 6）→ 提示并还原
+        table.item(0, 3).setText("7")
+        qapp.processEvents()  # 提示延到下一轮事件循环
+        assert warnings and "范围必须" in warnings[-1]
+        assert table.item(0, 3).text() == "4"
+        assert table.item(1, 2).text() == "4"
+        # 埋深同理：填到本行范围之外 → 提示并还原
+        table.item(1, 2).setText("12")
+        qapp.processEvents()
+        assert warnings and "埋深必须" in warnings[-1]
+        assert table.item(1, 2).text() == "4"
+        # 负数会把该行静默当成未选用 → 提示并还原
+        table.item(0, 2).setText("-1")
+        qapp.processEvents()
+        assert warnings and "0" in warnings[-1]
+        assert table.item(0, 2).text() == "0"
         # 取消轻型井点：范围改看下一个已选用行（喷射井点），未选用行只读
         table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)
         assert table.item(0, 3).text() == "6"
