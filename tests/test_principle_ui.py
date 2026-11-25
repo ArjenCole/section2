@@ -872,3 +872,44 @@ def test_width_dialog_dn_tier_rows(qapp, project) -> None:
         assert table.item(0, dialog._COL_RANGE).text() == "1100"
     finally:
         dialog.reject()
+
+
+def test_width_dialog_dn_add_inserts_below_selected_cell(qapp, project) -> None:
+    """管径档表「+」：有选中单元格时插到该行下方，管径取上下两行起点的
+    平均值（范围列随下一行管径重算），宽度默认沿用上一行；末行选中时没有
+    下界，仍按末行 +100 追加。"""
+    from app.core.models.models import WIDTH_KIND_WORK
+    from app.views.dialogs.principle_dialogs import WidthEditDialog
+
+    width = project_io.width_principles()[0]
+    dialog = WidthEditDialog(width.id)
+    try:
+        table = dialog._tables[WIDTH_KIND_WORK][0][0]
+        buttons = dialog._row_buttons[table]
+        # 选中 DN600 档（宽度 500）→ 新行插到它下方，管径 = (600 + 1100) / 2
+        table.setCurrentCell(1, dialog._COL_DN)
+        buttons.add_button.click()
+        assert table.rowCount() == 5
+        assert [table.item(row, dialog._COL_DN).text() for row in range(5)] == [
+            "0",
+            "600",
+            "850",
+            "1100",
+            "1600",
+        ]
+        assert table.item(1, dialog._COL_RANGE).text() == "850"
+        assert table.item(2, dialog._COL_RANGE).text() == "1100"
+        # 新档宽度不是空白，默认沿用上一行（DN600 档）的 500
+        assert table.item(2, dialog._COL_WIDTH).text() == "500"
+        # 插入后选中新行，再点「+」继续插到它下方：(850 + 1100) / 2
+        assert table.currentRow() == 2
+        buttons.add_button.click()
+        assert table.item(3, dialog._COL_DN).text() == "975"
+        assert table.item(3, dialog._COL_WIDTH).text() == "500"
+        # 选中末行（DN1600，宽度 900）时下方没有下界 → 仍按末行 +100 追加
+        table.setCurrentCell(table.rowCount() - 1, dialog._COL_DN)
+        buttons.add_button.click()
+        assert table.item(table.rowCount() - 1, dialog._COL_DN).text() == "1700"
+        assert table.item(table.rowCount() - 1, dialog._COL_WIDTH).text() == "900"
+    finally:
+        dialog.reject()

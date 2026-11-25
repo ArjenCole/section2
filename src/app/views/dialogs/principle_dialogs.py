@@ -1014,7 +1014,8 @@ class ComponentEditDialog(PrincipleSubDialog):
 
 
 class _DepthTable(CellFillTable):
-    """埋深档表：Insert 加一档 / Delete 删除选中行（围护做法表同款按键）。"""
+    """埋深档表：Insert 加一档（有选中行时插到其下方）/ Delete 删除选中行
+    （围护做法表同款按键）。"""
 
     insert_requested = Signal()
     delete_requested = Signal()
@@ -1039,7 +1040,8 @@ class WidthEditDialog(FramelessDialog):
     宽度表按管径分档（1.0 口径）：「开槽埋管」圆角线框内是分段控件 + 口径
     说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径 mm /
     范围 / 宽度，首行管径恒 0 只读、范围列自下一行管径推算、末行 +∞，行尾
-    「-」删行），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
+    「-」删行；「+」有选中单元格时插到该行下方、管径取上下两行起点的平均值、
+    宽度沿用上一行，无选中时追加到表尾），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
     相邻档合并，如刚性接口默认 4 档）。包封埋管 / 箱涵-管廊**不分档、
     恒按工作面宽方式**参与槽底宽推算（无论选哪种口径），用线框之外的常驻
     文本框编辑。两张表的数据都照常保存，切回另一种口径立即生效。
@@ -1234,15 +1236,37 @@ class WidthEditDialog(FramelessDialog):
         except ValueError:
             return 0.0
 
+    def _selected_depth_row(self, table: _DepthTable) -> int | None:
+        """当前选中的最后一行（整行多选时取最下面那行）；无选中返回 None。"""
+        rows = {index.row() for index in table.selectedIndexes()}
+        return max(rows) if rows else None
+
     def _add_depth_row(self, table: _DepthTable) -> None:
-        """「+」/Insert：表尾加一档，管径取末行 +100（GB 表同款步长）。"""
+        """「+」/Insert：有选中单元格时插到该行**下方**，管径取上下两行起点的
+        平均值（插进原档位之间，范围列随下一行管径自动重算）；无选中时表尾
+        加一档，管径取末行 +100（GB 表同款步长）。新档宽度默认沿用上一行的
+        数值，插入后选中新行便于继续编辑。"""
         if self._loading:
             return
-        row = table.rowCount()
+        anchor = self._selected_depth_row(table)
+        if anchor is None:
+            row = table.rowCount()
+            dn = self._cell_float(table.item(row - 1, self._COL_DN)) + 100
+        else:
+            row = anchor + 1
+            upper_dn = self._cell_float(table.item(anchor, self._COL_DN))
+            # 选中末行时下方没有下界：仍按原「末行 +100」追加
+            dn = (
+                (upper_dn + self._cell_float(table.item(row, self._COL_DN))) / 2.0
+                if row < table.rowCount()
+                else upper_dn + 100
+            )
+        # 宽度默认取上一行（插入点上方）的数值，不要留空让用户重填
+        upper_width = table.item(row - 1, self._COL_WIDTH)
+        width_text = upper_width.text() if upper_width is not None else ""
         table.insertRow(row)
-        last_dn = self._cell_float(table.item(row - 1, self._COL_DN))
-        table.setItem(row, self._COL_DN, QTableWidgetItem(f"{last_dn + 100:g}"))
-        table.setItem(row, self._COL_WIDTH, QTableWidgetItem(""))
+        table.setItem(row, self._COL_DN, QTableWidgetItem(f"{dn:g}"))
+        table.setItem(row, self._COL_WIDTH, QTableWidgetItem(width_text))
         self._refresh_ranges(table)
         buttons = self._row_buttons[table]
         buttons.clear_row_buttons()
