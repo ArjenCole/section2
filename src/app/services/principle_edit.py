@@ -31,8 +31,6 @@ from app.core.models.models import (
     PcpPrecipitation,
     PcpWidth,
     WidthItem,
-    format_precipitation,
-    parse_precipitation,
 )
 from app.services import project_io
 
@@ -396,7 +394,12 @@ def apply_precipitation_excavation(precipitation_id: int, fields: dict | None = 
 
 
 def apply_precipitation_wells(precipitation_id: int, wells: dict) -> PcpPrecipitation:
-    """按井型标签或列名整体/增量设置降水参数。"""
+    """按井型标签或列名设置降水措施（启用 / 埋深 / 间隔 / 侧数）。
+
+    v13 起措施是行（行即选用）：``enabled=False`` 删掉该井型的行，
+    ``enabled=True`` 没有行就新建一行（默认公式）；间隔 / 侧数写进构件参数
+    ``A`` / ``B``（井点），埋深写措施行。同一井型有多行时改最浅的一行。
+    """
     precipitation = _precipitation(precipitation_id)
     label_to_column = {label: key for key, label in PRECIPITATION_LABELS.items()}
     for label, spec in (wells or {}).items():
@@ -407,23 +410,71 @@ def apply_precipitation_wells(precipitation_id: int, wells: dict) -> PcpPrecipit
             )
         if not isinstance(spec, dict):
             raise PrincipleEditError(f"井型“{label}”的参数必须是对象。")
-        current = parse_precipitation(getattr(precipitation, column), column)
         enabled = bool(spec.get("enabled", True))
+        rows = [
+            measure
+            for measure in precipitation.measures_sorted()
+            if measure.key == column
+        ]
+        if not enabled:
+            for measure in rows:
+                orm.session().delete(measure)
+            continue
+        elevation = spec.get("elevation")
+        if elevation is None:
+            elevation = rows[0].min_depth if rows else _default_min_depth(column)
         try:
-            elevation = float(spec["elevation"]) if enabled and spec.get("elevation") is not None else -1.0
+            elevation = float(elevation)
         except (TypeError, ValueError) as error:
             raise PrincipleEditError(f"井型“{label}”的埋深需为数字（m）。") from error
-        if enabled and elevation < 0:
+        if elevation < 0:
             raise PrincipleEditError(f"井型“{label}”启用时埋深必须 >= 0。")
-        try:
-            gap = float(spec["gap"]) if spec.get("gap") is not None else current[1]
-            sides = float(spec["sides"]) if spec.get("sides") is not None else current[2]
-        except (TypeError, ValueError) as error:
-            raise PrincipleEditError(f"井型“{label}”的井距/侧数需为数字。") from error
-        setattr(precipitation, column, format_precipitation(elevation, gap, sides))
+        if rows:
+            measure = rows[0]
+            measure.min_depth = elevation
+        else:
+            from app.services.precipitation import build_measure
+
+            measure = build_measure(
+                column, min_depth=elevation, order_no=len(precipitation.measures)
+            )
+            precipitation.measures.append(measure)
+        if column != "wet_soil":
+            from app.services.precipitation import materialize_component
+
+            component = materialize_component(measure)
+            for key, display, value in (
+                ("A", "间隔 m", spec.get("gap")),
+                ("B", "侧数", spec.get("sides")),
+            ):
+                if value is None:
+                    continue
+                try:
+                    number = float(value)
+                except (TypeError, ValueError) as error:
+                    raise PrincipleEditError(f"井型“{label}”的{display}需为数字。") from error
+                _set_component_param(component, key, display, f"{number:g}")
     project_io.commit()
     orm.session().expire(precipitation)
     return precipitation
+
+
+def _default_min_depth(key: str) -> float:
+    from app.services.precipitation import DEFAULT_MIN_DEPTH
+
+    return DEFAULT_MIN_DEPTH.get(key, 0.0)
+
+
+def _set_component_param(component, key: str, display: str, expression: str) -> None:
+    """写构件参数表达式（存在则只改表达式、保留原显示名；不存在则按给的名字追加）。"""
+    for row in component.params:
+        if row.key == key:
+            current = row.value.rpartition("|")[0] or display
+            row.value = f"{current}|{expression}"
+            return
+    from app.core.models.models import ComponentParam
+
+    component.params.append(ComponentParam(key=key, value=f"{display}|{expression}"))
 
 
 def apply_width_items(

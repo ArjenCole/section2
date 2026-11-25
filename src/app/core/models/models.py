@@ -609,21 +609,19 @@ class PcpEnclosure(Base):
 class PcpPrecipitation(Base):
     """挖填降水原则（旧版降水参数在围护原则里，v4 起独立成原则，与 PE/PF 同级）。
 
-    除降水井型参数外，v10 起还接收原本挂在围护原则里的**挖填类型**
+    除降水措施外，v10 起还接收原本挂在围护原则里的**挖填类型**
     （开挖土质与回填材质），这两组参数与左右围护不一致无关，独立成原则后
     不必再区分取左 / 取右。
+
+    v13 起降水措施不再用五个固定列（``"elevation|gap|sides"``），改为
+    :class:`PrecipitationMeasure` 行：每种措施带埋深阈值与一个公式构件
+    （间隔 / 侧数等参数 + 座数公式），与围护做法同构，行可自由增删。
     """
 
     __tablename__ = "principle_precipitation"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(200), default="新增挖填原则")
-    #: 降水参数，列名即井型；值为 "elevation|gap|sides"（见 parse_precipitation）
-    wet_soil: Mapped[str] = mapped_column(String(50), default="0|0|0")
-    light_well: Mapped[str] = mapped_column(String(50), default="3.5|1.2|2")
-    jet_well: Mapped[str] = mapped_column(String(50), default="6|2.5|2")
-    big_well: Mapped[str] = mapped_column(String(50), default="10|10|2")
-    deep_well: Mapped[str] = mapped_column(String(50), default="15|20|1")
     #: 开挖土质（旧版 PE.excvt）
     excvt: Mapped[str] = mapped_column(String(50), default="Ⅲ类土")
     #: 坞塝：管道下半 / 上半回填材料
@@ -637,6 +635,59 @@ class PcpPrecipitation(Base):
     #: 无论坞塝回填方式如何，这一层都是「管顶以上」层的厚度（材质按 cover50 取）
     cover_h: Mapped[float] = mapped_column(Float, default=DOCK_COVER_H_DEFAULT)
     order_no: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    #: 降水措施行（与围护做法的 works 同构；``selectin`` 让计算 / 导出一次取齐）
+    measures: Mapped[list["PrecipitationMeasure"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="PrecipitationMeasure.order_no",
+        primaryjoin="PcpPrecipitation.id == PrecipitationMeasure.precipitation_id",
+        lazy="selectin",
+    )
+
+    def measures_sorted(self) -> list["PrecipitationMeasure"]:
+        """措施列表（按 order_no）：湿土排水 → 深井，与界面行序一致。"""
+        return sorted(self.measures, key=lambda row: (row.order_no, row.id))
+
+    def measure_of(self, key: str) -> "PrecipitationMeasure | None":
+        """按井型键取措施行（湿土排水 / 轻型井点 / …）。"""
+        return next((row for row in self.measures if row.key == key), None)
+
+
+class PrecipitationMeasure(Base):
+    """降水措施（一种措施一行：湿土排水 / 轻型井点 / 喷射井点 / 大口径井点 / 深井）。
+
+    与围护做法（:class:`EnclosureWork`）同构：埋深阈值 + 一个公式构件（参数表
+    A~Z 与公式表 FA~FZ），行可自由增删、每行的措施类型可换（对应旧版围护原则
+    里选构件库条目）。旧版五个固定列拆到本表：间隔 / 侧数变成构件参数，座数
+    算式变成默认公式（默认值见 :mod:`app.services.precipitation`）。
+    """
+
+    __tablename__ = "precipitation_measure"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    precipitation_id: Mapped[int] = mapped_column(
+        ForeignKey("principle_precipitation.id", ondelete="CASCADE"), index=True
+    )
+    #: 措施类型键（wet_soil / light_well / jet_well / big_well / deep_well）
+    key: Mapped[str] = mapped_column(String(50), default="")
+    #: 适用埋深 m（沟槽计算深度 > 该值才采用本措施）
+    min_depth: Mapped[float] = mapped_column(Float, default=0.0)
+    order_no: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    #: 本措施的公式构件（至多一个；与 EnclosureLevel.components 同款）。
+    #: 默认构件不落库（见 services.precipitation.measure_component），用户编辑后
+    #: 才有行；``selectin`` 让计算 / 序列化一次取齐，避免逐元素懒加载。
+    components: Mapped[list["Component"]] = relationship(
+        cascade="all, delete-orphan",
+        order_by="Component.order_no",
+        primaryjoin="PrecipitationMeasure.id == Component.precipitation_measure_id",
+        lazy="selectin",
+    )
+
+    @property
+    def component(self) -> "Component | None":
+        """本措施的公式构件（参数 + 公式）；缺构件时返回 None。"""
+        return self.components[0] if self.components else None
 
 
 def dock_mode_of(precipitation: "PcpPrecipitation") -> str:
@@ -807,11 +858,12 @@ class FoundationReplacement(Base):
 class Component(Base):
     """构件（对应旧版 mcComponent）：名称 + 描述公式，参数另存 component_param。
 
-    一个构件挂在三种所有者之一上（对应旧版 mcComponent 被三处复用）：
+    一个构件挂在四种所有者之一上（对应旧版 mcComponent 被多处复用）：
 
     * ``foundation_id`` —— 地基原则的特殊地基构件（PF.Foundation）；
     * ``enclosure_level_id`` —— 围护做法某一级的围护构件（mcEclsCpnt.Cpnt）；
-    * ``enclosure_work_id`` —— 围护做法的止水构件（mcEnclosure.WSCpnt）。
+    * ``enclosure_work_id`` —— 围护做法的止水构件（mcEnclosure.WSCpnt）；
+    * ``precipitation_measure_id`` —— 降水措施（v13：间隔 / 侧数参数与座数公式）。
     """
 
     __tablename__ = "component"
@@ -825,6 +877,11 @@ class Component(Base):
     )
     enclosure_work_id: Mapped[int | None] = mapped_column(
         ForeignKey("enclosure_work.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    precipitation_measure_id: Mapped[int | None] = mapped_column(
+        ForeignKey("precipitation_measure.id", ondelete="CASCADE"),
+        index=True,
+        nullable=True,
     )
     name: Mapped[str] = mapped_column(String(100), default="")
     #: 描述公式（旧版 mcComponent.DiscribeFmla）

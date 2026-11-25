@@ -381,7 +381,7 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "get_principle_detail", "读取原则完整详情（围护含做法/多级/止水；地基含换填与构件；降水含五井型；面宽含管径档宽度表与包封/箱涵单值工作面宽）。只读。",
+            "get_principle_detail", "读取原则完整详情（围护含做法/多级/止水；地基含换填与构件；降水含措施行与公式构件；面宽含管径档宽度表与包封/箱涵单值工作面宽）。只读。",
             {"type": "object", "properties": {
                 "kind": {"type": "string", "enum": _KINDS},
                 "name": {"type": "string"}}, "required": ["kind", "name"]},
@@ -415,7 +415,7 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "create_precipitation", "新建挖填降水原则（五井型参数 + 挖填类型）。写操作。",
+            "create_precipitation", "新建挖填降水原则（五种措施 + 默认公式 + 挖填类型）。写操作。",
             {"type": "object", "properties": {
                 "name": {"type": "string"},
                 "wells": _WELLS_SCHEMA,
@@ -521,7 +521,7 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "set_precipitation_wells", "设置降水原则的井型参数。写操作。",
+            "set_precipitation_wells", "设置降水措施（启用 / 埋深 / 间隔 / 侧数；间隔与侧数落到公式构件参数 A/B）。写操作。",
             {"type": "object", "properties": {"name": {"type": "string"}, "wells": _WELLS_SCHEMA},
              "required": ["name", "wells"]},
             tool_set_precipitation_wells,

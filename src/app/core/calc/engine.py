@@ -714,6 +714,14 @@ def _substitute(formula: str, name: str, expression: str) -> str:
     return "".join(parts)
 
 
+def substitute_variable(formula: str, name: str, expression: str) -> str:
+    """把公式里的变量名代入算式（按位置补括号），:func:`_substitute` 的公开入口。
+
+    降水措施的「湿土挖方」变量由 :mod:`app.core.calc.precipitation` 用它代入。
+    """
+    return _substitute(formula, name, expression)
+
+
 def value_exp(params: dict[str, tuple[str, str]], key: str, _trail: tuple[str, ...] = ()) -> str:
     """公式里的参数引用递归代入（旧版 ValueExp/SubstitutingExp，含循环引用检测）。
 

@@ -74,7 +74,10 @@ SCHEMA_VERSION = 1
 #: v2 的 {"dn": width} dict 读取时无损转行）；包封埋管 / 箱涵-管廊不再进表，
 #: 改挂原则单值字段 encased_width / box_gallery_width（恒按工作面宽方式参与
 #: 槽底宽推算，v2/v3 的对应表行读取时迁出为字段值）。
-STN_FILE_VERSION = 4
+#: v5：降水措施从五个固定列（"elevation|gap|sides"）改成 measures 行（埋深阈值 +
+#: 是否选用 + 公式构件：间隔 / 侧数参数与座数公式）；旧文件读取时按默认公式
+#: 转成措施行（见 services/precipitation.py），挖填类型字段不变。
+STN_FILE_VERSION = 5
 
 #: 新版工程文件：1.0 风格的 XML 头（供 1.0 软件识别“高版本文件”并提醒）
 #: + CDATA 包裹的 JSON 数据体（services/stn_format.py）。

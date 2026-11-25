@@ -24,7 +24,11 @@
     "foundations":   [{"name": "…", "con_found": true, "found_angle": 120,
                        "cushions": [{"name": "中粗砂", "h": 200.0}],
                        "replacements": [{"name": "…", "h": 200.0}], "component": {…}}],
-    "precipitations": [{"name": "…", "wet_soil": "0|0|0", …,
+    "precipitations": [{"name": "…",
+                        "measures": [{"key": "light_well", "enabled": true, "min_depth": 3.5,
+                                      "component": {"name": "轻型井点", "formula": "…",
+                                                    "params": {"A": "间隔 m|1.2",
+                                                               "FA": "降水|轻型井点|根|…"}}}],
                         "excvt": "Ⅲ类土", "dock_l": "…", "dock_h": "…",
                         "cover50": "…", "cover": "…", "cover_h": 50.0}],
     "widths":        [{"name": "…", "groove_width": "WorkWidth",
@@ -68,7 +72,6 @@ from app.core.models.models import (
     BACKFILL_INDEPENDENT,
     DOCK_COVER_H_DEFAULT,
     LR_PE_TEXT,
-    PRECIPITATION_COLUMNS,
     SPLIT_MODE_ALIASES,
     SPLIT_SLOPE_POINT,
     BasicInfo,
@@ -87,6 +90,7 @@ from app.core.models.models import (
     PcpPrecipitation,
     PcpWidth,
     Pipe,
+    PrecipitationMeasure,
     Price,
     Segment,
     TrenchGroup,
@@ -176,7 +180,13 @@ def _dump_slow(session) -> dict:
         selectinload(PcpFoundation.replacements),
         selectinload(PcpFoundation.components).selectinload(Component.params),
     )
-    precipitations = _ordered(session, PcpPrecipitation)
+    precipitations = _ordered(
+        session,
+        PcpPrecipitation,
+        selectinload(PcpPrecipitation.measures)
+        .selectinload(PrecipitationMeasure.components)
+        .selectinload(Component.params),
+    )
     widths = _ordered(session, PcpWidth, selectinload(PcpWidth.items))
     segments = _ordered(
         session,
@@ -326,7 +336,15 @@ def _dump_foundation(item: PcpFoundation) -> dict:
 def _dump_precipitation(item: PcpPrecipitation) -> dict:
     return {
         "name": item.name or "",
-        **{key: getattr(item, key) or "" for key in PRECIPITATION_COLUMNS},
+        # v13 起降水措施是行（措施类型 + 埋深阈值 + 公式构件），不再是五个固定列
+        "measures": [
+            {
+                "key": measure.key or "",
+                "min_depth": float(measure.min_depth or 0.0),
+                "component": _dump_component(measure.component),
+            }
+            for measure in item.measures_sorted()
+        ],
         "excvt": item.excvt or "",
         "dock_l": item.dock_l or "",
         "dock_h": item.dock_h or "",
@@ -664,14 +682,16 @@ def _load_component(parent, data: dict | None) -> None:
 
 
 def _attach_component(parent, component: Component) -> None:
-    """把构件挂到它的所有者（与模型里三种外键一一对应）。"""
+    """把构件挂到它的所有者（与模型里四种外键一一对应）。"""
     if isinstance(parent, PcpFoundation):
         parent.components.append(component)
     elif isinstance(parent, EnclosureLevel):
         parent.components.append(component)
     elif isinstance(parent, EnclosureWork):
         parent.waterstops.append(component)
-    else:  # pragma: no cover - 所有者类型只可能有这三种
+    elif isinstance(parent, PrecipitationMeasure):
+        parent.components.append(component)
+    else:  # pragma: no cover - 所有者类型只可能有这四种
         raise TypeError(f"构件不能挂在 {type(parent).__name__} 上")
 
 
@@ -706,16 +726,21 @@ def _load_enclosure(session, data: dict, *, order_no: int) -> None:
 
 
 def _load_precipitation(session, data: dict, *, order_no: int, legacy_pe: dict | None) -> None:
-    """挖填降水原则：井型 + 挖填类型；旧文件缺挖填字段时按旧围护原则 payload 兜底。
+    """挖填降水原则：措施行（类型 / 埋深 / 公式构件）+ 挖填类型。
+
+    旧文件缺挖填字段时按旧围护原则 payload 兜底。v4 及更早的文件没有
+    ``measures``，只有五个固定列（``"elevation|gap|sides"``）：读取时按**勾选的**
+    井型转成措施行 + 默认公式（见 :func:`app.services.precipitation.measures_from_well_strings`）。
 
     旧文件没有 ``cover_h``（v11 新增的管顶以上回填高度）：按四个材质字段反推——
     旧版「至管顶标高」为 0cm，「至管顶50cm」及其余方式为 50cm。
     """
+    from app.services.precipitation import measures_from_well_strings
+
     legacy_pe = legacy_pe or {}
     precipitation = PcpPrecipitation(
         name=data.get("name") or "新挖填降水原则",
         order_no=order_no,
-        **{key: str(data.get(key) or "0|0|0") for key in PRECIPITATION_COLUMNS},
     )
     for key, default in _EXCAVATION_FIELDS:
         value = data.get(key) or legacy_pe.get(key)
@@ -731,6 +756,18 @@ def _load_precipitation(session, data: dict, *, order_no: int, legacy_pe: dict |
     except (TypeError, ValueError):
         precipitation.cover_h = DOCK_COVER_H_DEFAULT
     session.add(precipitation)
+    measures = data.get("measures")
+    if measures:
+        for measure_index, measure_data in enumerate(measures):
+            measure = PrecipitationMeasure(
+                key=measure_data.get("key") or "",
+                min_depth=float(measure_data.get("min_depth") or 0.0),
+                order_no=measure_index,
+            )
+            precipitation.measures.append(measure)
+            _load_component(measure, measure_data.get("component"))
+    else:
+        measures_from_well_strings(precipitation, data)
 
 
 def _load_foundation(session, data: dict, *, order_no: int, legacy_pe: dict | None) -> None:

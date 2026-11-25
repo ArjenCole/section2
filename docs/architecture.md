@@ -331,6 +331,30 @@ alpha.2 的按钮观感（`bg_card` 卡片底、6px 圆角、默认按钮主色�
 程序性刷新（加档 / 删档 / 重建表）不算用户编辑，不会误报。数据区仍是原来的两列
 （各自可编辑；两列等宽，拖其一另一列跟着变）。
 
+## 降水措施：埋深 + 公式构件
+
+挖填降水原则（`PcpPrecipitation`）的措施不再是五个固定列，而是
+`PrecipitationMeasure` 行（`key` = 措施类型 / `min_depth`），**行即选用**，
+行可自由增删——与围护做法表同构（埋深 / 范围 / 措施类型下拉框 / 公式描述 /
+按钮列，只是每行只选一个措施类型，没有止水那一列）。每种措施行挂一个
+`Component`（与围护做法同款）：参数 A = 间隔 m、B = 侧数，公式
+`FA = CEILING(count/A,1)*B/count`（**每延米**座数，引擎最后统一 ×数量还原成
+总座数，输出算式与旧版逐字节一致）。换措施类型时按该类型的默认模板重建构件
+（同围护做法换构件库条目）。湿土排水的量是「沟槽深度−1m 断面挖方」（完整断面
+算式，含放坡与分层），没法用一条简单公式等价表达，所以引擎把它作为变量 `wet`
+交给公式：默认公式就是 `wet` 本身（直接复用挖方算式与符号标记），用户改成
+`wet*1.1` 之类时按普通公式求值。默认值集中在
+`services/precipitation.py`（`build_measure` / `set_measure_type` /
+`apply_default_measures` / `measures_from_well_strings` / `well_strings`）：
+
+* 新建原则默认五种措施各一行（旧版构造函数默认值）；**没编辑过的措施不落构件行**，
+  默认公式由 `measure_component()` 即时提供（临时对象），用户第一次双击编辑时
+  `materialize_component()` 才把构件 / 参数写进库；
+* 1.0 迁移、旧 `.stn`（v4 及更早的五个固定列）只给**勾选的**井型建行；
+* spcp 导出 / 导入仍按旧版五个标签（`"深度|间隔|侧数"`）与 1.0 互认；
+* AI 的 `set_precipitation_wells` 口径不变（`enabled/elevation/gap/sides`）：
+  `enabled=false` 删该井型的行、`true` 没有行就新建，间隔 / 侧数落到参数 A / B。
+
 ## Windows 上的启动前置：系统 ICU 预加载
 
 `src/app/__init__.py` 在导入 PySide6 之前会按绝对路径加载 `%SystemRoot%\System32\icuuc.dll`。

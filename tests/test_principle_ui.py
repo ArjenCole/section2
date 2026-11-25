@@ -128,10 +128,17 @@ def test_spcp_roundtrip(project, tmp_path: Path) -> None:
     # 新版围护导出已不含降水/宽度数据 → 拆出的是旧版默认井型与默认宽度表
     pp = next(p for p in project_io.precipitations() if p.name == "默认围护原则1")
     pw = next(w for w in project_io.width_principles() if w.name == "默认围护原则1")
-    from app.core.models.models import GROOVE_WIDTH_WORK, PRECIPITATION_DEFAULTS, format_precipitation
+    from app.core.models.models import GROOVE_WIDTH_WORK
+    from app.services.precipitation import well_strings
 
-    for field, (elevation, gap, sides) in PRECIPITATION_DEFAULTS.items():
-        assert getattr(pp, field) == format_precipitation(elevation, gap, sides), field
+    defaults = {
+        "wet_soil": "0|0|0",
+        "light_well": "3.5|1.2|2",
+        "jet_well": "6|2.5|2",
+        "big_well": "10|10|2",
+        "deep_well": "15|20|1",
+    }
+    assert well_strings(pp) == defaults  # 措施行按旧格式还原
     assert pw.groove_width == GROOVE_WIDTH_WORK
     assert len(pw.items) > 0
 
@@ -145,8 +152,7 @@ def test_spcp_roundtrip(project, tmp_path: Path) -> None:
     kind, name = project_io.import_spcp(out_pp)
     assert kind == "precipitation"
     cloned_pp = next(p for p in project_io.precipitations() if p.name == name)
-    for field in ("wet_soil", "light_well", "jet_well", "big_well", "deep_well"):
-        assert getattr(pp, field) == getattr(cloned_pp, field), field
+    assert well_strings(cloned_pp) == well_strings(pp)
     assert cloned_pp.cover_h == 25.0
     kind, name = project_io.import_spcp(out_pw)
     assert kind == "width"
@@ -275,29 +281,131 @@ def test_foundation_dialog_layout(qapp, project) -> None:
 
 
 def test_precipitation_dialog_columns_per_1_0(qapp, project) -> None:
-    """降水原则编辑：列头按 1.0（道数→侧数），范围列自最深行向浅处推算。"""
-    from PySide6.QtCore import Qt
-
+    """降水原则编辑：措施表与围护做法表同构（埋深范围 / 降水措施 / 公式描述 / 按钮列），
+    范围列自下一行向浅处推算，行可自由增删。"""
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
     dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
     table = dialog._table
     try:
         headers = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
-        assert headers == ["措施名称", "选用", "埋深", "范围", "侧数", "间隔"]
-        # 行序同 1.0（湿土排水 → 深井）；默认五井全启用：范围 = 下一已选用行埋深，最深 +∞
-        assert [table.item(r, 0).text() for r in range(5)] == [
+        # 间隔 / 侧数已变成公式参数（双击「公式描述」编辑），不再是表格列
+        assert headers == ["埋深 m", "范围", "降水措施", "公式描述", ""]
+        # 行序同 1.0（湿土排水 → 深井）；范围 = 下一行埋深，末行 +∞
+        assert [table.item(r, 0).text() for r in range(5)] == ["0", "3.5", "6", "10", "15"]
+        assert [table.cellWidget(r, 2).currentText() for r in range(5)] == [
             "湿土排水", "轻型井点", "喷射井点", "大口径井点", "深井",
         ]
-        assert [table.item(r, 3).text() for r in range(5)] == ["3.5", "6", "10", "15", "+∞"]
+        assert [table.item(r, 1).text() for r in range(5)] == ["3.5", "6", "10", "15", "+∞"]
+        # 公式描述列：代入参数后的描述（井距 / 侧数），湿土排水是断面挖方说明
+        assert table.item(0, 3).text() == "沟槽深度−1m 断面挖方"
+        assert table.item(1, 3).text() == "井距 1.2 m × 2 侧"
         # 全表文字居中
         assert table.item(0, 0).textAlignment() & 0x0004  # Qt.AlignHCenter
-        # 取消“轻型井点”：其埋深/范围变“-”且只读，湿土排水的范围改为喷射井点埋深
-        table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)
-        assert table.item(1, 2).text() == "-" and table.item(1, 3).text() == "-"
-        assert not (table.item(1, 2).flags() & Qt.ItemFlag.ItemIsEditable)
-        assert table.item(0, 3).text() == "6"
-        assert dialog._precipitation().light_well == "-1|1.2|2"
+        # 删掉“轻型井点”行：湿土排水的范围改为喷射井点埋深，行数减一
+        dialog._delete_measure_rows([1])
+        assert table.rowCount() == 4
+        assert table.item(0, 1).text() == "6"
+        assert dialog._precipitation().measure_of("light_well") is None
+    finally:
+        dialog.close()
+
+
+def test_precipitation_measures_add_delete_and_type_change(qapp, project) -> None:
+    """措施表与围护做法表同款：行可自由增删，每行下拉框选措施类型，
+    换类型按该类型默认模板重建公式构件。"""
+    from PySide6.QtCore import Qt
+
+    from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
+
+    dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        table = dialog._table
+        assert table.rowCount() == 5
+        # 选中第二行 →「+」插到它下方：埋深取上下中值，类型沿用末行（五种都已用）
+        table.setCurrentCell(1, 0)
+        dialog._buttons.add_button.click()
+        assert table.rowCount() == 6
+        assert [table.item(r, 0).text() for r in range(6)] == [
+            "0", "3.5", "4.75", "6", "10", "15",
+        ]
+        assert table.cellWidget(2, 2).currentText() == "深井"
+        # 换类型 → 按该类型默认模板重建公式构件（描述 / 参数跟着变）
+        table.cellWidget(2, 2).setCurrentText("湿土排水")
+        assert table.item(2, 3).text() == "沟槽深度−1m 断面挖方"
+        measure = dialog._precipitation().measures_sorted()[2]
+        assert measure.key == "wet_soil"
+        from app.services.precipitation import measure_component
+
+        assert [row.key for row in measure_component(measure).params] == ["FA"]
+        # 行尾「-」删该行
+        dialog._delete_measure_rows([2])
+        assert table.rowCount() == 5
+        assert table.item(0, 0).text() == "0"
+        # 可以全删（无降水措施），再从空表加一行
+        dialog._delete_measure_rows(list(range(table.rowCount())))
+        assert table.rowCount() == 0
+        assert "未设置降水" in dialog._describe.text()
+        dialog._insert_measure()
+        assert table.rowCount() == 1
+        assert table.item(0, 0).text() == "0"
+        assert not (table.item(0, 0).flags() & Qt.ItemFlag.ItemIsEditable)  # 首行只读
+        # 确认后落库
+        dialog._confirm()
+        assert len(project_io.precipitations()[0].measures_sorted()) == 1
+    finally:
+        dialog.close()
+
+
+def test_precipitation_double_click_opens_component_editor(qapp, project, monkeypatch) -> None:
+    """双击「公式描述」打开构件编辑器（参数 + 公式），其它列不响应。"""
+    from app.views.dialogs import principle_dialogs as mod
+
+    opened: list[object] = []
+
+    class _FakeComponentDialog:
+        def __init__(self, component, parent=None) -> None:
+            self.component = component
+            self.saved = False
+            opened.append(component)
+
+        def exec(self) -> int:
+            self.saved = True  # 模拟用户点了确定
+            return 1
+
+    monkeypatch.setattr(mod, "ComponentEditDialog", _FakeComponentDialog)
+    dialog = mod.PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        # 其它列双击不打开编辑器
+        dialog._on_cell_double_clicked(1, dialog._COL_CAT)
+        dialog._on_cell_double_clicked(1, dialog._COL_DEPTH)
+        assert opened == []
+        # 公式描述列：打开的就是该行措施的构件（含间隔 / 侧数参数与座数公式）
+        dialog._on_cell_double_clicked(1, dialog._COL_DESC)
+        measure = dialog._precipitation().measure_of("light_well")
+        assert opened == [measure.component]
+    finally:
+        dialog.close()
+
+
+def test_precipitation_description_follows_component_params(qapp, project) -> None:
+    """公式描述列显示构件描述（参数代入）：改了参数 / 公式，描述与表格跟着变。"""
+    from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
+
+    dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        table = dialog._table
+        assert table.item(1, dialog._COL_DESC).text() == "井距 1.2 m × 2 侧"
+        from app.services.precipitation import materialize_component
+
+        measure = dialog._precipitation().measure_of("light_well")
+        for row in materialize_component(measure).params:
+            if row.key == "A":
+                row.value = "间隔 m|3.5"
+        dialog._fill()  # 相当于构件编辑器点确定后的刷新
+        assert table.item(1, dialog._COL_DESC).text() == "井距 3.5 m × 2 侧"
     finally:
         dialog.close()
 
@@ -517,29 +625,28 @@ def test_width_dialog_mode_is_segmented_control(qapp, project) -> None:
 
 
 def test_precipitation_dialog_cancel_discards_edits(qapp, project) -> None:
-    """降水原则编辑：取消后井型勾选修改失效，确认才落库。"""
-    from PySide6.QtCore import Qt
-
+    """降水原则编辑：取消后措施表的增删失效，确认才落库。"""
     from app.core.models import base as orm
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
     precipitation = project_io.precipitations()[0]
-    original = precipitation.light_well
+    assert precipitation.measure_of("light_well") is not None
     dialog = PrecipitationEditDialog(precipitation.id)
     try:
-        dialog._table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)  # 取消轻型井点
+        dialog._delete_measure_rows([1])  # 删掉轻型井点行
+        assert dialog._table.rowCount() == 4
         dialog.reject()
         orm.session().expire(precipitation)
-        assert precipitation.light_well == original
+        assert precipitation.measure_of("light_well") is not None
     finally:
         dialog.close()
 
     confirmed = PrecipitationEditDialog(precipitation.id)
     try:
-        confirmed._table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)
+        confirmed._delete_measure_rows([1])
         confirmed._confirm()
         orm.session().expire(precipitation)
-        assert precipitation.light_well == "-1|1.2|2"
+        assert precipitation.measure_of("light_well") is None
     finally:
         confirmed.close()
 
@@ -703,15 +810,16 @@ def test_precipitation_text_paragraph_and_excavation(qapp, project) -> None:
     assert "深度15m以下采用深井降水" in text
     assert chr(10) not in text and text.endswith("。")
 
-    # 只留湿土排水：全程湿土排水
-    for key in ("light_well", "jet_well", "big_well", "deep_well"):
-        setattr(pp, key, "-1|1|2")
+    # 只留湿土排水：删掉四个井点行
+    for measure in [m for m in pp.measures if m.key != "wet_soil"]:
+        orm.session().delete(measure)
     project_io.commit()
     orm.session().expire(pp)
     assert "全程采用湿土排水" in precipitation_text(pp)
 
-    # 全部停用：只剩挖填方描述 + 未设置降水
-    pp.wet_soil = "-1|0|0"
+    # 全删：只剩挖填方描述 + 未设置降水
+    for measure in list(pp.measures):
+        orm.session().delete(measure)
     project_io.commit()
     orm.session().expire(pp)
     text = precipitation_text(pp)
@@ -998,7 +1106,7 @@ def test_width_dialog_dn_range_header_merged(qapp, project) -> None:
 
 
 def test_precipitation_dialog_depth_range_header_merged(qapp, project) -> None:
-    """降水井型表：埋深 / 范围两列表头合成「埋深范围」（整表居中对齐照旧）。"""
+    """降水措施表：埋深 / 范围两列表头合成「埋深范围」（整表居中对齐照旧）。"""
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
     dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
@@ -1007,11 +1115,11 @@ def test_precipitation_dialog_depth_range_header_merged(qapp, project) -> None:
         qapp.processEvents()
         table = dialog._table
         cell = dialog._depth_range_header
-        assert table.columnCount() == 6  # 措施名称 / 选用 / 埋深 / 范围 / 侧数 / 间隔
-        assert cell.span == (2, 2)
-        assert table.horizontalHeaderItem(2).text() == "埋深"
-        assert table.horizontalHeaderItem(3).text() == "范围"
-        _assert_merged_header(qapp, table, cell, "埋深范围")
+        assert table.columnCount() == 5  # 埋深 / 范围 / 降水措施 / 公式描述 / 按钮列
+        assert cell.span == (0, 2)
+        assert table.horizontalHeaderItem(0).text() == "埋深 m"
+        assert table.horizontalHeaderItem(1).text() == "范围"
+        _assert_merged_header(qapp, table, cell, "埋深范围 m")
         # 与整表一致：合并格文字居中
         from PySide6.QtCore import Qt
 
@@ -1040,7 +1148,7 @@ def test_range_columns_equal_width(qapp, project) -> None:
         qapp.processEvents()
         pairs = [(enclosure._work_table, 0)]
         pairs += [(table, 0) for tables in width._tables.values() for table, _c in tables]
-        pairs.append((precipitation._table, 2))
+        pairs.append((precipitation._table, 0))
         for table, first in pairs:
             # 等宽：区间两个端点一样宽
             assert table.columnWidth(first) == table.columnWidth(first + 1) > 0
@@ -1201,8 +1309,8 @@ def test_width_dialog_range_cell_edits_next_row_dn(qapp, project, monkeypatch) -
         dialog.reject()
 
 
-def test_precipitation_range_cell_edits_next_enabled_row(qapp, project, monkeypatch) -> None:
-    """井型表：改第 r 行范围 = 改下一已选用行的埋深；+∞ 与未选用行的 - 只读；
+def test_precipitation_range_cell_edits_next_row_depth(qapp, project, monkeypatch) -> None:
+    """措施表：改第 r 行范围 = 改下一行的埋深；末行 +∞ 只读；
     非数字 / 越界（会倒挂）时提示并还原。"""
     from PySide6.QtCore import Qt
 
@@ -1218,37 +1326,34 @@ def test_precipitation_range_cell_edits_next_enabled_row(qapp, project, monkeypa
         dialog.show()
         qapp.processEvents()
         table = dialog._table
-        assert table.item(0, 3).text() == "3.5"  # 范围 = 下一已选用行（轻型井点）埋深
-        assert table.item(0, 3).flags() & Qt.ItemFlag.ItemIsEditable
+        assert table.item(0, 1).text() == "3.5"  # 范围 = 下一行（轻型井点）埋深
+        assert table.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable
         last = table.rowCount() - 1
-        assert table.item(last, 3).text() == "+∞"
-        assert not table.item(last, 3).flags() & Qt.ItemFlag.ItemIsEditable
+        assert table.item(last, 1).text() == "+∞"
+        assert not table.item(last, 1).flags() & Qt.ItemFlag.ItemIsEditable
         # 改湿土排水的范围 → 轻型井点的埋深联动
-        table.item(0, 3).setText("4")
-        assert table.item(1, 2).text() == "4"
-        assert table.item(0, 3).text() == "4"
-        # 越界（大于下一已选用行的范围 6）→ 提示并还原
-        table.item(0, 3).setText("7")
+        table.item(0, 1).setText("4")
+        assert table.item(1, 0).text() == "4"
+        assert table.item(0, 1).text() == "4"
+        # 越界（大于下一行的范围 6）→ 提示并还原
+        table.item(0, 1).setText("7")
         qapp.processEvents()  # 提示延到下一轮事件循环
         assert warnings and "范围必须" in warnings[-1]
-        assert table.item(0, 3).text() == "4"
-        assert table.item(1, 2).text() == "4"
+        assert table.item(0, 1).text() == "4"
+        assert table.item(1, 0).text() == "4"
         # 埋深同理：填到本行范围之外 → 提示并还原
-        table.item(1, 2).setText("12")
+        table.item(1, 0).setText("12")
         qapp.processEvents()
         assert warnings and "埋深必须" in warnings[-1]
-        assert table.item(1, 2).text() == "4"
-        # 负数会把该行静默当成未选用 → 提示并还原
-        table.item(0, 2).setText("-1")
+        assert table.item(1, 0).text() == "4"
+        # 负数 → 提示并还原
+        table.item(1, 0).setText("-1")
         qapp.processEvents()
         assert warnings and "0" in warnings[-1]
-        assert table.item(0, 2).text() == "0"
-        # 取消轻型井点：范围改看下一个已选用行（喷射井点），未选用行只读
-        table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)
-        assert table.item(0, 3).text() == "6"
-        assert table.item(1, 3).text() == "-"
-        assert not table.item(1, 3).flags() & Qt.ItemFlag.ItemIsEditable
-        assert not table.item(1, 2).flags() & Qt.ItemFlag.ItemIsEditable
+        assert table.item(1, 0).text() == "4"
+        # 删掉轻型井点行：湿土排水的范围改看下一行（喷射井点）
+        dialog._delete_measure_rows([1])
+        assert table.item(0, 1).text() == "6"
     finally:
         dialog.reject()
 

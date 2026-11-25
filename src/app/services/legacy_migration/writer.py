@@ -529,9 +529,18 @@ def write_legacy_enclosure(session, legacy_pe: _LegacyEnclosure, library, report
         ),
     )
     from app.services.legacy_migration.parser import _PRECIP_DEFAULT_TEXT
+    from app.services.precipitation import measures_from_well_strings
 
-    for key in PRECIPITATION_COLUMNS:
-        setattr(precipitation, key, legacy_pe.precipitation.get(key, _PRECIP_DEFAULT_TEXT[key]))
+    # 旧版五个固定列（"深度|间隔|侧数"）→ 措施行 + 默认公式（v13）：
+    # 勾选状态看深度阈值（<0 = 未选用），间隔 / 侧数写进参数 A / B，
+    # 座数公式用默认的 CEILING(count/A,1)*B/count，用户可在窗体里改。
+    measures_from_well_strings(
+        precipitation,
+        {
+            key: legacy_pe.precipitation.get(key, _PRECIP_DEFAULT_TEXT[key])
+            for key in PRECIPITATION_COLUMNS
+        },
+    )
     session.add(precipitation)
     width = PcpWidth(name=legacy_pe.name, groove_width=legacy_pe.groove_width, order_no=order_no)
     session.add(width)

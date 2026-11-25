@@ -464,6 +464,80 @@ def test_file_version_older_is_upgraded(tmp_path: Path) -> None:
         project_io.close_project()
 
 
+def test_precipitation_measures_upgrade_from_well_columns(tmp_path: Path) -> None:
+    """v4 及更早的 .stn：降水是五个固定列（"深度|间隔|侧数"）→ 措施行 + 默认公式。
+
+    v13 起措施是行 + 公式构件；旧文件打开时按默认公式转换，勾选状态与间隔 /
+    侧数（参数 A / B）沿用旧值。
+    """
+    path = _make_project(tmp_path)
+    project_io.close_project()
+
+    data = stn_format.load_stn(path).data
+    item = data["principles"]["precipitations"][0]
+    item.pop("measures", None)
+    item.update(
+        {
+            "wet_soil": "2|0|0",
+            "light_well": "-1|2.5|3",
+            "jet_well": "6|2.5|2",
+            "big_well": "10|10|2",
+            "deep_well": "12|18|2",
+        }
+    )
+    data["file_version"] = 4
+    stn_format.write_stn(path, data)
+
+    project_io.open_project(path)
+    try:
+        precipitation = project_io.precipitations()[0]
+        measures = {measure.key: measure for measure in precipitation.measures_sorted()}
+        # 行即选用：旧版未选用的 light_well 不建行
+        assert list(measures) == ["wet_soil", "jet_well", "big_well", "deep_well"]
+        assert measures["wet_soil"].min_depth == 2.0
+        assert measures["deep_well"].min_depth == 12.0
+
+        from app.core.calc.engine import load_params
+        from app.services.precipitation import well_strings
+
+        params = load_params(measures["deep_well"].component)
+        assert params["A"] == ("间隔 m", "18")
+        assert params["B"] == ("侧数", "2")
+        assert params["FA"][1] == "CEILING(count/A,1)*B/count"
+        assert well_strings(precipitation)["deep_well"] == "12|18|2"
+    finally:
+        project_io.close_project()
+
+
+def test_precipitation_measure_formula_roundtrip(tmp_path: Path) -> None:
+    """措施行 + 公式构件的参数 / 公式随 .stn 往返（用户自定义公式不丢）。"""
+    path = _make_project(tmp_path)
+    precipitation = project_io.precipitations()[0]
+    from app.services.precipitation import materialize_component
+
+    measure = precipitation.measure_of("light_well")
+    measure.min_depth = 2.5
+    for row in materialize_component(measure).params:
+        if row.key == "A":
+            row.value = "间隔 m|3"
+        elif row.key == "FA":
+            row.value = "降水|轻型井点|根|CEILING(count/A,1)*B/count*2"
+    project_io.commit()
+    project_io.close_project()
+
+    project_io.open_project(path)
+    try:
+        measure = project_io.precipitations()[0].measure_of("light_well")
+        assert measure is not None and measure.min_depth == 2.5
+        params = {row.key: row.value for row in measure.component.params}
+        assert params["A"] == "间隔 m|3"
+        assert params["B"] == "侧数|2"
+        assert params["FA"] == "降水|轻型井点|根|CEILING(count/A,1)*B/count*2"
+        assert measure.component.name == "轻型井点"
+    finally:
+        project_io.close_project()
+
+
 def test_not_a_project_file_is_rejected(tmp_path: Path) -> None:
     bogus = tmp_path / "随便一个文件.stn"
     bogus.write_text(

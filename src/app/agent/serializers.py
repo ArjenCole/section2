@@ -24,7 +24,6 @@ from app.core.models.models import (
     PcpWidth,
     category_name,
     dock_mode_of,
-    parse_precipitation,
 )
 from app.core.models.models import PRECIPITATION_COLUMNS, PRECIPITATION_LABELS
 from app.core.models.models import unit_of
@@ -340,16 +339,38 @@ def foundation_dict(foundation: PcpFoundation) -> dict:
 
 
 def precipitation_dict(precipitation: PcpPrecipitation) -> dict:
+    """挖填降水原则 → AI 字典。
+
+    ``wells`` 保持旧版形状（按井型标签：启用 / 埋深 / 间隔 / 侧数），由措施行
+    派生（有该井型的行即启用，同类型多行取最浅一行），AI 工具的读写接口因此
+    不必改；``measures`` 另给出措施表每行（类型 / 埋深 / 公式构件），便于查看
+    或编辑自定义参数与公式。
+    """
+    from app.services.precipitation import measure_component, measure_params
+
     wells: dict[str, dict] = {}
+    measures: list[dict] = []
+    rows = precipitation.measures_sorted()
     for key in PRECIPITATION_COLUMNS:
-        elevation, gap, sides = parse_precipitation(getattr(precipitation, key), key)
+        candidates = [measure for measure in rows if measure.key == key]
+        measure = candidates[0] if candidates else None
+        gap, sides = measure_params(measure) if measure is not None else (0.0, 0.0)
         wells[PRECIPITATION_LABELS[key]] = {
             "key": key,
-            "enabled": elevation >= 0,
-            "elevation": elevation,
+            "enabled": measure is not None,
+            "elevation": float(measure.min_depth or 0.0) if measure is not None else -1.0,
             "gap": gap,
             "sides": sides,
         }
+    for measure in rows:
+        measures.append(
+            {
+                "key": measure.key,
+                "label": PRECIPITATION_LABELS.get(measure.key, measure.key),
+                "min_depth": float(measure.min_depth or 0.0),
+                "component": component_dict(measure_component(measure)),
+            }
+        )
     # v10 起挖填类型（开挖土质 / 回填材质）并入挖填降水原则；
     # v11 起「坞塝回填」由四个材质字段 + 管顶以上高度（cover_h）共同表达
     return {
@@ -362,6 +383,7 @@ def precipitation_dict(precipitation: PcpPrecipitation) -> dict:
         "cover_h": float(precipitation.cover_h or 0.0),
         "dock_mode": dock_mode_of(precipitation),
         "wells": wells,
+        "measures": measures,
     }
 
 

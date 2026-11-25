@@ -221,6 +221,56 @@ def test_pf_cross_generation(tmp_path: Path) -> None:
     orm.close_database()
 
 
+def test_precipitation_wells_become_measures(tmp_path: Path) -> None:
+    """1.0 的降水五个固定列（勾选 + 间隔 / 侧数）→ 措施行 + 默认公式构件。
+
+    勾选状态看深度阈值（<0 = 未选用）；间隔 / 侧数写进参数 A / B；公式是默认的
+    ``CEILING(count/A,1)*B/count``，用户之后可在窗体里改参数与公式。
+    """
+    xml = _legacy_xml(
+        [_element_xml(pe_refs=[("降水测试", "1")], pf_refs=[("没有地基处理", "1")])],
+        ["降水测试"],
+        ["没有地基处理"],
+    )
+    xml = xml.replace("<wetsoild>0|0|0</wetsoild>", "<wetsoild>2|0|0</wetsoild>")
+    xml = xml.replace("<lightwell>3.5|1.2|2</lightwell>", "<lightwell>-1|2.5|3</lightwell>")
+    xml = xml.replace("<deepwell>15|20|1</deepwell>", "<deepwell>12|18|2</deepwell>")
+    source = _write(tmp_path, xml)
+    legacy_migration.build_legacy_database(source)
+
+    from sqlalchemy import select
+
+    from app.core.models import base as orm
+    from app.core.models.models import PcpPrecipitation
+    from app.core.calc.engine import load_params
+    from app.services.precipitation import well_strings
+
+    precipitation = orm.session().scalars(
+        select(PcpPrecipitation).where(PcpPrecipitation.name == "降水测试")
+    ).first()
+    assert precipitation is not None
+    measures = {measure.key: measure for measure in precipitation.measures_sorted()}
+    # 行即选用：只给 1.0 里勾选的井型建行（light_well 未选用 → 没有行）
+    assert list(measures) == ["wet_soil", "jet_well", "big_well", "deep_well"]
+    assert measures["wet_soil"].min_depth == 2.0
+    assert measures["deep_well"].min_depth == 12.0
+    # 间隔 / 侧数进参数 A / B，公式是默认公式
+    params = load_params(measures["deep_well"].component)
+    assert params["A"] == ("间隔 m", "18")
+    assert params["B"] == ("侧数", "2")
+    assert params["FA"][1] == "CEILING(count/A,1)*B/count"
+    assert load_params(measures["wet_soil"].component)["FA"][1] == "wet"
+    # 旧格式回路：导出的井型字符串与 1.0 的勾选 / 参数一致（未选用写 -1）
+    assert well_strings(precipitation) == {
+        "wet_soil": "2|0|0",
+        "light_well": "-1|1.2|2",
+        "jet_well": "6|2.5|2",
+        "big_well": "10|10|2",
+        "deep_well": "12|18|2",
+    }
+    orm.close_database()
+
+
 def test_pf_uses_pe_foundation(tmp_path: Path) -> None:
     """每个新 PF 的 ConFound/FoundAngle/Cush 取对应 PE 的值（决策 2 / 决策 10）。"""
     source = _write(

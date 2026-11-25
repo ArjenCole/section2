@@ -69,14 +69,19 @@ from app.core.models.models import (
     PcpFoundation,
     PcpPrecipitation,
     PcpWidth,
+    PrecipitationMeasure,
     WidthItem,
     WIDTH_KIND_WORK,
     WIDTH_KIND_GROOVE_B,
     dock_mode_of,
-    format_precipitation,
-    parse_precipitation,
 )
 from app.services import project_io
+from app.services.precipitation import (
+    build_measure,
+    materialize_component,
+    measure_component,
+    set_measure_type,
+)
 from app.services.steel_products import SteelProduct, kind_for_param, products_of
 from app.views.widgets.cell_fill_table import CellFillTable
 from app.views.widgets.frameless_dialog import (
@@ -113,6 +118,14 @@ _WIDTH_DN_CATEGORIES = (
 )
 #: 管径档表行尾按钮列压到最窄时的宽度：四张表并排时靠它把「+ / -」留在可视区内
 _DN_BUTTON_MIN_WIDTH = 34
+#: 降水措施表「公式描述」列的最小宽度：可视区再窄也留这么多（宁可出横向滚动条）
+_DESC_MIN_WIDTH = 150
+#: 降水措施表最多按内容定高的行数：再多就让表格内部纵向滚动（窗体不再长高）
+_MEASURE_TABLE_MAX_ROWS = 10
+#: 措施类型下拉框文字 → 井型键（表格里选中哪一行就用哪种措施）
+_MEASURE_KEY_BY_LABEL: dict[str, str] = {
+    label: key for key, label in PRECIPITATION_LABELS.items()
+}
 #: 断面由构件自身决定、不分档的宽度类别（不进表，原则单值字段 + 常驻文本框）
 _WIDTH_SINGLE_CATEGORIES = ("包封埋管", "箱涵-管廊")
 
@@ -132,12 +145,6 @@ def describe_component(component: Component | None) -> str:
     if "参数循环引用" in text:
         return "参数循环引用"
     return text.replace("(", "").replace(")", "")
-
-
-def precipitation_enabled(key: str, enclosure: PcpEnclosure) -> tuple[bool, float, float, float]:
-    """解析降水列 → (是否启用, 深度阈值, 井距, 侧数)。"""
-    elevation, gap, sides = parse_precipitation(getattr(enclosure, key), key)
-    return elevation >= 0, elevation, gap, sides
 
 
 def excavation_sentence(
@@ -176,20 +183,19 @@ def precipitation_text(precipitation: PcpPrecipitation, excavation: str | None =
     """挖填方 + 降水描述（一段正常文字，窗体不够宽时自动换行）。
 
     前半句是挖填方描述（缺省取 :func:`excavation_text`；编辑窗体传当前
-    面板的实时取值，让总结文字跟随挖填类型面板即时变化）；后半句按井型表
-    逐层给出深度区间，区间口径与「范围」列一致：每层自其埋深到下一启用层
+    面板的实时取值，让总结文字跟随挖填类型面板即时变化）；后半句按措施表
+    逐层给出深度区间，区间口径与「范围」列一致：每层自其埋深到下一启用措施
     的埋深，最深启用层为「深度 X m 以下」，全部层深相同（埋深 0）时写
     「全程」。层与层之间用逗号连成一句，不再逐层换行。
 
     湿土排水取的是它到下一启用井型之间的**浅层区间**——旧版把「最后一个
     启用井型」的埋深（默认 15m）当成了湿土排水的下限，写出错误的
-    「深度 15 m 以下，采用湿土排水」；此处按首条启用井型的埋深计算。
+    「深度 15 m 以下，采用湿土排水」；此处按首条启用措施的埋深计算。
     """
-    enabled: list[tuple[str, float]] = []
-    for key in PRECIPITATION_COLUMNS:  # 湿土排水 → 深井，行序与表格一致
-        elevation, _gap, _sides = parse_precipitation(getattr(precipitation, key), key)
-        if elevation >= 0:
-            enabled.append((key, elevation))
+    enabled: list[tuple[str, float]] = [
+        (measure.key, float(measure.min_depth or 0.0))
+        for measure in precipitation.measures_sorted()
+    ]
     parts: list[str] = []
     for index, (key, elevation) in enumerate(enabled):
         upper = enabled[index + 1][1] if index + 1 < len(enabled) else None
@@ -1714,35 +1720,57 @@ class WidthEditDialog(FramelessDialog):
         super().reject()
 
 
+class _MeasureTable(CellFillTable):
+    """措施表格：Insert 插入行 / Delete 删除选中行（与围护做法表同款按键）。"""
+
+    insert_requested = Signal()
+    delete_requested = Signal()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        if event.key() == Qt.Key.Key_Insert:
+            self.insert_requested.emit()
+            return
+        if event.key() == Qt.Key.Key_Delete:
+            self.delete_requested.emit()
+            return
+        super().keyPressEvent(event)
+
+
 class PrecipitationEditDialog(FramelessDialog):
     """挖填降水原则编辑（旧版 FormPrecipitation，v4 起独立成原则）。
 
     v10 起「挖填类型」面板（开挖类型 / 坞塝材质 / 坞塝回填 / 顶部回填，原属
-    围护原则窗体）并入本窗体，与井型面板左右布置。
+    围护原则窗体）并入本窗体，与措施面板左右布置。
 
-    井型表格列沿用 1.0：措施名称 / 选用 / 埋深范围 / 侧数 / 间隔（旧版“道数”
-    字段改用“侧数”表达；「埋深」与「范围」两列表头合并成一格，见
-    MergedHeaderCell），行序同 1.0（湿土排水 → 深井）；未选用行埋深、
-    范围显示“-”且只读，已选用行的范围自最深已选用行向浅处推算
-    （+∞ → 下一已选用行埋深，旧版 FlashFm），范围列可编辑——改范围即改下一
-    已选用行的埋深（两格联动，+∞ 只读）；下方实时给出挖填方 + 降水描述
-    （一段正常文字，随窗体宽度自动换行，见 :func:`precipitation_text`），
-    井型表编辑与挖填类型面板调整选项都即时刷新（_describe_change /
-    _excavation_changed，挖填类型用面板当前值预览，确认才落库）；
-    两面板高度以井型表内容为准（_fit_panel_heights），下缘对齐。
+    v13 起措施表与围护做法表同构：埋深 / 范围 / 降水措施（下拉框）/ 公式描述，
+    行可自由增删（表头「+」或 Insert 插到选中行下方、行尾「-」或 Delete 删行；
+    与围护窗体相比每行只选一个措施类型，没有止水那一列）。「埋深」「范围」两列
+    表头合并成一格（见 MergedHeaderCell），首行埋深恒 0 且只读，范围列自下一行
+    埋深推算（末行 +∞）；范围列可编辑——改范围即改下一行的埋深（两格联动，
+    +∞ 只读），两列都做数值与递增校验（range_value / range_order_error）。
+
+    换措施类型（下拉框）时按该类型的默认模板重建公式构件（同围护做法换构件库
+    条目）；**双击「公式描述」**打开构件编辑器（:class:`ComponentEditDialog`），
+    间隔 / 侧数就是参数 A / B，座数算式就是公式 FA（默认见
+    :mod:`app.services.precipitation`），用户可自定义参数与公式。
+
+    下方实时给出挖填方 + 降水描述（一段正常文字，随窗体宽度自动换行，见
+    :func:`precipitation_text`），措施表编辑与挖填类型面板调整选项都即时刷新
+    （_describe_change / _excavation_changed，挖填类型用面板当前值预览，确认才
+    落库）；两面板高度以措施表内容为准（_fit_panel_heights），下缘对齐。
 
     v11 起「坞塝回填」的「至管顶50cm」与「至管顶标高」合并为「至管顶」：
     选中时下拉框变短、右侧出现管顶以上高度（cm）输入框，填多少 cm 就按多少
     cm 回填（0 = 正好至管顶标高），工程量与断面图都按这个数计算。
     """
 
-    _ROWS = PRECIPITATION_COLUMNS  # 湿土排水 → 深井，与旧版行序一致
-
-    _COL_NAME, _COL_ENABLED, _COL_DEPTH, _COL_RANGE, _COL_SIDES, _COL_GAP = range(6)
+    _COL_DEPTH, _COL_RANGE, _COL_CAT, _COL_DESC = range(4)
 
     def __init__(self, precipitation_id: int, parent: QWidget | None = None) -> None:
         super().__init__(parent, "挖填降水原则编辑")
-        self.resize(760, 505)
+        # 加宽（760 → 910）：措施表与围护做法表同款（埋深 / 范围 / 措施 / 描述 /
+        # 按钮列），默认不出横向滚动条
+        self.resize(910, 505)
         self._precipitation_id = precipitation_id
         self._loading = False
         self._build_ui()
@@ -1753,25 +1781,44 @@ class PrecipitationEditDialog(FramelessDialog):
         # 布局落定后再定面板高度（首帧表头高度未定，同地基窗体 _fit_replace_height）
         QTimer.singleShot(0, self, self._fit_panel_heights)
 
-    def _fit_panel_heights(self) -> None:
-        """两个面板的高度以井型表内容为准，下缘对齐。
+    # ------------------------------------------------------------------ 尺寸
+    def _fit_desc_column(self) -> None:
+        """「公式描述」列收窄到表格可视区刚好塞满：默认不出横向滚动条。
 
-        井型表格定高 = 表头 + 全部行（出横向滚动条时再让出滚动条高度），
-        井型面板定高 = 表格实高 + 面板边框 / 标题开销；同排的挖填类型面板
-        被布局拉到同高，表单不足处留一点空白（下缘对齐）。窗体高度随即
-        收口到内容实需，多余高度不再压进面板。
+        其余列各有定宽（埋深 / 范围等宽、措施下拉框、按钮列），可视区减去它们
+        就是描述列的宽；过窄时钳到最小可读宽度（那时宁可出横向滚动条）。
+        """
+        table = self._table
+        others = sum(
+            table.columnWidth(column)
+            for column in range(table.columnCount())
+            if column != self._COL_DESC
+        )
+        remaining = table.viewport().width() - others
+        table.setColumnWidth(self._COL_DESC, max(_DESC_MIN_WIDTH, remaining))
+
+    def _fit_panel_heights(self) -> None:
+        """两个面板的高度以措施表内容为准，下缘对齐。
+
+        措施表定高 = 表头 + 行（超过 _MEASURE_TABLE_MAX_ROWS 行时表内滚动），
+        出横向滚动条时再让出滚动条高度；措施面板定高 = 表格实高 + 面板边框 /
+        标题开销；同排的挖填类型面板被布局拉到同高，表单不足处留一点空白
+        （下缘对齐）。窗体高度随即收口到内容实需。
         """
         table = self._table
         scrollbar = table.horizontalScrollBar()
         extra = scrollbar.height() if scrollbar.isVisible() else 0
+        rows = min(table.rowCount(), _MEASURE_TABLE_MAX_ROWS)
         table.setFixedHeight(
             table.horizontalHeader().height()
-            + table.rowCount() * table.verticalHeader().defaultSectionSize()
+            + rows * table.verticalHeader().defaultSectionSize()
             + extra
         )
         self._well_box.setFixedHeight(self._well_box.sizeHint().height())
         self.resize(self.width(), max(self.sizeHint().height(), self.minimumSizeHint().height()))
+        self._fit_desc_column()  # 定高后可视区才最终确定
 
+    # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         root = self.bodyLayout()
         root.setContentsMargins(12, 10, 12, 10)
@@ -1783,15 +1830,18 @@ class PrecipitationEditDialog(FramelessDialog):
         name_row.addWidget(self._name, 1)
         root.addLayout(name_row)
 
-        box = QGroupBox("井型（埋深 m / 侧数 / 间隔 m）")
+        box = QGroupBox("措施（埋深范围 / 降水措施 / 双击公式描述编辑参数与公式）")
         self._well_box = box
         layout = QVBoxLayout(box)
-        self._table = CellFillTable(len(self._ROWS), 6)
-        self._table.setHorizontalHeaderLabels(
-            ["措施名称", "选用", "埋深", "范围", "侧数", "间隔"]
-        )
-        self._table.verticalHeader().setDefaultSectionSize(28)
-        self._table.verticalHeader().setVisible(False)  # 行标识已由“措施名称”列承担
+        table_row = QHBoxLayout()
+        self._table = _MeasureTable()
+        self._table.setColumnCount(5)
+        self._table.setHorizontalHeaderLabels(["埋深 m", "范围", "降水措施", "公式描述", ""])
+        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._table.verticalHeader().setVisible(False)
+        # 行高与围护做法表一致（32px）
+        self._table.verticalHeader().setDefaultSectionSize(32)
         header = self._table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         # 埋深 / 范围两列表示一段埋深区间：表头合成一格「埋深范围」，
@@ -1800,15 +1850,27 @@ class PrecipitationEditDialog(FramelessDialog):
             self._table,
             self._COL_DEPTH,
             2,
-            tooltip="埋深范围：左列区间起点、右列区间终点（最深行 +∞）",
+            tooltip="埋深范围：左列区间起点、右列区间终点（末行 +∞）",
         )
-        # 固定列宽（可拖动）：初始列宽由 _fill 装填后按内容定一次（措施名称列
-        # 不低于 110），之后不随窗体拉伸；总宽超出窗体即出横向滚动条
+        # 固定列宽（可拖动）：内容列装填后按内容定一次，总宽超出即出横向滚动条
         fixed_width_behavior(self._table)
-        layout.addWidget(self._table)
+        table_row.addWidget(self._table, 1)
+        # 「+ / -」按钮列（围护做法表同款）：+ 在按钮列表头格，每行行尾「-」删该行
+        self._buttons = RowButtonColumn(
+            self._table,
+            add_tooltip="添加降水措施（Insert）",
+            delete_tooltip="删除该降水措施",
+        )
+        self._buttons.add_clicked.connect(lambda: self._insert_measure())
+        self._buttons.delete_clicked.connect(lambda row: self._delete_measure_rows([row]))
+        self._buttons.attach()
+        layout.addLayout(table_row)
         self._table.itemChanged.connect(self._describe_change)
+        self._table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self._table.insert_requested.connect(lambda: self._insert_measure())
+        self._table.delete_requested.connect(self._delete_selected_measures)
 
-        # 「挖填类型」面板与井型面板左右布置；高度以井型表内容为准
+        # 「挖填类型」面板与措施面板左右布置；高度以措施表内容为准
         # （_fit_panel_heights 定高），不随窗体拉伸
         panels = QHBoxLayout()
         panels.addWidget(self._build_excavation_box())
@@ -1931,8 +1993,34 @@ class PrecipitationEditDialog(FramelessDialog):
     def _precipitation(self) -> PcpPrecipitation | None:
         return orm.session().get(PcpPrecipitation, self._precipitation_id)
 
-    def _fill(self) -> None:
+    def _fresh(self) -> PcpPrecipitation | None:
+        """重载原则（丢弃已加载的 measures 集合缓存）。
+
+        增删措施行 / 换类型后，会话里的集合可能与库内实况脱节（delete 不会把
+        行从已加载的集合里拿掉）；先 flush 进事务（flush 不提交，「取消」的
+        回滚仍然整体丢弃），再 expire 让集合重载。
+        """
+        orm.session().flush()
         precipitation = self._precipitation()
+        if precipitation is not None:
+            orm.session().expire(precipitation)
+        return precipitation
+
+    def _measure_at(self, row: int):
+        """该行对应的措施（按埋深格里记的行 id 取，允许同类型多行）。"""
+        item = self._table.item(row, self._COL_DEPTH)
+        measure_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not measure_id:
+            return None
+        return orm.session().get(PrecipitationMeasure, measure_id)
+
+    # ------------------------------------------------------------------ 装填
+    def _fill(self, select_row: int | None = None) -> None:
+        """重建措施表（围护做法表同款：清表 → 逐行装填 → 定列宽）。
+
+        ``select_row`` 用于重建后把选中行落回指定行（新增措施后选中新行）。
+        """
+        precipitation = self._fresh()
         if precipitation is None:
             return
         self._loading = True
@@ -1948,130 +2036,185 @@ class PrecipitationEditDialog(FramelessDialog):
             self._cover_h.setText(f"{cover_h_cm(precipitation):g}")
             if mode == DOCK_TRENCH_TOP:
                 self._cover.setText("素土")
-            for row_index, key in enumerate(self._ROWS):
-                enabled, elevation, gap, sides = precipitation_enabled(key, precipitation)
-                name_item = QTableWidgetItem(PRECIPITATION_LABELS[key])
-                name_item.setFlags(name_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self._table.setItem(row_index, self._COL_NAME, name_item)
-                check = QTableWidgetItem()
-                check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
-                check.setCheckState(Qt.CheckState.Checked if enabled else Qt.CheckState.Unchecked)
-                self._table.setItem(row_index, self._COL_ENABLED, check)
-                self._table.setItem(
-                    row_index, self._COL_DEPTH,
-                    QTableWidgetItem("" if not enabled else f"{elevation:g}"),
+
+            measures = precipitation.measures_sorted()
+            table = self._table
+            self._buttons.clear_row_buttons()
+            table.clearContents()
+            table.setRowCount(len(measures))
+            labels = [PRECIPITATION_LABELS[key] for key in PRECIPITATION_COLUMNS]
+            for row_index, measure in enumerate(measures):
+                depth_item = QTableWidgetItem(f"{float(measure.min_depth or 0.0):g}")
+                depth_item.setData(Qt.ItemDataRole.UserRole, measure.id)
+                if row_index == 0:
+                    depth_item.setFlags(depth_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                table.setItem(row_index, self._COL_DEPTH, depth_item)
+
+                range_item = QTableWidgetItem(
+                    "+∞" if row_index + 1 >= len(measures)
+                    else f"{float(measures[row_index + 1].min_depth or 0.0):g}"
                 )
-                self._table.setItem(row_index, self._COL_RANGE, QTableWidgetItem(""))
-                self._table.setItem(row_index, self._COL_SIDES, QTableWidgetItem(f"{sides:g}"))
-                self._table.setItem(row_index, self._COL_GAP, QTableWidgetItem(f"{gap:g}"))
+                range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                table.setItem(row_index, self._COL_RANGE, range_item)
+
+                combo = QComboBox()
+                combo.addItems(labels)
+                combo.setCurrentText(PRECIPITATION_LABELS.get(measure.key, measure.key))
+                combo.currentTextChanged.connect(
+                    lambda text, m=measure: self._on_measure_type(m, text)
+                )
+                table.setCellWidget(row_index, self._COL_CAT, combo)
+
+                desc_item = QTableWidgetItem(
+                    describe_component(measure_component(measure))
+                )
+                desc_item.setFlags(desc_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                desc_item.setToolTip("双击编辑参数与公式")
+                table.setItem(row_index, self._COL_DESC, desc_item)
+
+                self._buttons.add_row_button(row_index)
                 # 全表文字居中（含表头，见 _build_ui）
-                for column in (self._COL_NAME, self._COL_DEPTH, self._COL_RANGE,
-                               self._COL_SIDES, self._COL_GAP):
-                    item = self._table.item(row_index, column)
+                for column in (self._COL_DEPTH, self._COL_RANGE, self._COL_DESC):
+                    item = table.item(row_index, column)
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         finally:
             self._loading = False
-        # 首次装填按内容定初始列宽（Interactive 不会随内容自动重算），之后
-        # 用户可拖动调整、宽度不再被覆盖
-        self._table.resizeColumnsToContents()
-        if self._table.columnWidth(self._COL_NAME) < 110:
-            self._table.setColumnWidth(self._COL_NAME, 110)
+        # 内容列按内容定宽（内嵌下拉框就位后再量，否则下拉列会被压窄）
+        for column in (self._COL_DEPTH, self._COL_RANGE, self._COL_CAT):
+            self._table.resizeColumnToContents(column)
         # 埋深 / 范围是同一段区间的两个端点：合并表头下取等宽
         self._depth_range_header.equalize_widths()
         self._update_cover_h_visible()  # 装填期间跳过信号，这里补一次可见性
         self._describe_change()
+        if self.isVisible():
+            self._fit_panel_heights()
+        if select_row is not None and 0 <= select_row < self._table.rowCount():
+            # 只设当前格（整行选择由 SelectRows 行为带出），不触发 itemChanged
+            self._table.setCurrentCell(select_row, self._COL_DEPTH)
+            self._table.scrollToItem(self._table.item(select_row, self._COL_DEPTH))
 
+    # ------------------------------------------------------------------ 增删
+    def _selected_row(self) -> int | None:
+        """当前选中的最后一行（整行多选时取最下面那行）；无选中返回 None。"""
+        rows = {index.row() for index in self._table.selectedIndexes()}
+        return max(rows) if rows else None
+
+    @staticmethod
+    def _next_measure_key(measures) -> str:
+        """新行的措施类型：优先没用过的类型，全用过就沿用最后一行的类型。"""
+        used = {measure.key for measure in measures}
+        for key in PRECIPITATION_COLUMNS:
+            if key not in used:
+                return key
+        return measures[-1].key if measures else PRECIPITATION_COLUMNS[0]
+
+    def _insert_measure(self) -> None:
+        """「+」/Insert：插到选中行下方（无选中时追加），埋深取上下中值 / 末行 +3.5。"""
+        precipitation = self._precipitation()
+        if precipitation is None:
+            return
+        measures = precipitation.measures_sorted()
+        selected = self._selected_row()
+        position = len(measures) if selected is None else min(selected + 1, len(measures))
+        if not measures:
+            min_depth = 0.0
+        elif position >= len(measures):
+            min_depth = float(measures[-1].min_depth or 0.0) + 3.5
+        else:
+            min_depth = (
+                float(measures[position - 1].min_depth or 0.0)
+                + float(measures[position].min_depth or 0.0)
+            ) / 2.0
+        measure = build_measure(self._next_measure_key(measures), min_depth=min_depth)
+        precipitation.measures.append(measure)
+        ordered = [*measures]
+        ordered.insert(position, measure)
+        for index, item in enumerate(ordered):
+            item.order_no = index
+        # 先 flush 拿到新行 id（表格按 id 认行，未落库的行 id 为空）
+        orm.session().flush()
+        self._fill(select_row=position)
+
+    def _delete_selected_measures(self) -> None:
+        rows = sorted({index.row() for index in self._table.selectedIndexes()}, reverse=True)
+        self._delete_measure_rows(rows)
+
+    def _delete_measure_rows(self, rows: list[int]) -> None:
+        """删指定行（行尾「-」单行 / Delete 键多行共用）；可以全删（无降水措施）。"""
+        precipitation = self._precipitation()
+        if precipitation is None or not rows:
+            return
+        for row in rows:
+            measure = self._measure_at(row)
+            if measure is not None:
+                orm.session().delete(measure)
+        precipitation = self._fresh()  # 让 measures 集合与库内实况一致
+        remaining = precipitation.measures_sorted() if precipitation is not None else []
+        if remaining:
+            remaining[0].min_depth = 0.0  # 首行埋深恒 0（只读首行）
+        for index, measure in enumerate(remaining):
+            measure.order_no = index
+        self._fill()
+
+    # ------------------------------------------------------------------ 表格交互
     def _refresh_range(self) -> None:
-        """旧版 FlashFm：自最深行向浅处推算“范围”列并维护埋深列的可用态。
+        """范围列 = 下一行的埋深（末行 +∞）；除末行外可编辑。
 
-        已选用行：范围 = 下一已选用行（更深处）的埋深，最深已选用行为“+∞”；
-        未选用行：埋深、范围显示“-”且只读，勾选时埋深“-”复位为“0”。
-        范围列除“+∞”与“-”外都可编辑——它就是下一已选用行的埋深，改哪一格
-        另一格都跟着变（见 :meth:`_apply_range_edit`）。
+        改范围即改下一行的埋深（两格是同一个阈值的两种看法）；末行 +∞ 只读。
         """
         if self._loading:
             return
         self._loading = True
         try:
-            current = "+∞"
-            for row in reversed(range(self._table.rowCount())):
-                depth_item = self._table.item(row, self._COL_DEPTH)
-                range_item = self._table.item(row, self._COL_RANGE)
-                check = self._table.item(row, self._COL_ENABLED)
-                enabled = check is not None and check.checkState() == Qt.CheckState.Checked
-                if enabled:
-                    if range_item is not None:
-                        range_item.setText(current)
-                        if current == "+∞":
-                            # 最深已选用行的范围恒 +∞（没有更深的行），只读
-                            range_item.setFlags(
-                                range_item.flags() & ~Qt.ItemFlag.ItemIsEditable
-                            )
-                            range_item.setToolTip("")
-                        else:
-                            range_item.setFlags(
-                                range_item.flags() | Qt.ItemFlag.ItemIsEditable
-                            )
-                            range_item.setToolTip("双击编辑：等于下一已选用行的埋深")
-                    if depth_item is not None:
-                        depth_item.setFlags(depth_item.flags() | Qt.ItemFlag.ItemIsEditable)
-                        if depth_item.text().strip() in ("", "-"):
-                            depth_item.setText("0")
-                        current = depth_item.text()
+            table = self._table
+            for row in range(table.rowCount()):
+                item = table.item(row, self._COL_RANGE)
+                if item is None:
+                    item = QTableWidgetItem()
+                    table.setItem(row, self._COL_RANGE, item)
+                below = (
+                    self._depth_value(row + 1)
+                    if row + 1 < table.rowCount()
+                    else None
+                )
+                if below is None:
+                    item.setText("+∞")
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    item.setToolTip("")
                 else:
-                    if depth_item is not None:
-                        depth_item.setFlags(depth_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                        depth_item.setText("-")
-                    if range_item is not None:
-                        range_item.setText("-")
-                        range_item.setFlags(
-                            range_item.flags() & ~Qt.ItemFlag.ItemIsEditable
-                        )
-                        range_item.setToolTip("")
+                    item.setText(f"{below:g}")
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsEditable)
+                    item.setToolTip("双击编辑：等于下一行的埋深")
         finally:
             self._loading = False
 
-    def _enabled_rows(self) -> list[int]:
-        """已选用的行号（埋深 / 范围列只在已选用行之间有值）。"""
-        rows = []
-        for row in range(self._table.rowCount()):
-            check = self._table.item(row, self._COL_ENABLED)
-            if check is not None and check.checkState() == Qt.CheckState.Checked:
-                rows.append(row)
-        return rows
-
     def _depth_value(self, row: int) -> float | None:
-        """该行埋深的数值；未选用（“-”）或非数字返回 None。"""
+        """该行埋深的数值；非数字返回 None。"""
         item = self._table.item(row, self._COL_DEPTH)
         return range_value(item.text()) if item is not None else None
 
     def _apply_depth_edit(self, row: int) -> None:
-        """埋深编辑：必须是数字、且落在上一已选用行与下一已选用行之间。
+        """埋深编辑：必须是数字、且落在上一行与下一行之间（首行恒 0 只读）。
 
-        区间端点逐行递增（本行埋深 < 本行范围 = 下一已选用行埋深）；填大了会把
-        「范围」列顶成倒挂。不合格时提示并还原成库里的值（本次编辑还没写库）。
+        区间端点逐行递增（本行埋深 < 本行范围 = 下一行埋深）；填大了会把「范围」
+        列顶成倒挂。不合格时提示并还原成措施行的值（本次编辑还没写库）。
         """
-        rows = self._enabled_rows()
         item = self._table.item(row, self._COL_DEPTH)
-        if item is None or row not in rows:
+        if item is None or row <= 0:
             return
-        index = rows.index(row)
-        lower = self._depth_value(rows[index - 1]) if index else None
-        upper = self._depth_value(rows[index + 1]) if index + 1 < len(rows) else None
+        lower = self._depth_value(row - 1)
+        upper = self._depth_value(row + 1) if row + 1 < self._table.rowCount() else None
         value = range_value(item.text())
         error = None
         if value is None:
             error = "埋深必须是数字。"
-        elif value < 0:
-            # 库内用负深度表示“该井型不启用”，填负数会被静默当成未选用
-            error = "埋深不能小于 0。"
-        elif (lower is not None and value <= lower) or (
+        elif lower is not None and value <= lower or (
             upper is not None and value >= upper
         ):
             error = range_order_error(
                 "埋深",
                 lower=lower,
-                lower_hint="上一已选用行的埋深",
+                lower_hint="上一行的埋深",
                 upper=upper,
                 upper_hint="本行的范围",
             )
@@ -2086,37 +2229,30 @@ class PrecipitationEditDialog(FramelessDialog):
             self._loading = False
 
     def _restore_depth(self, row: int) -> None:
-        """把该行埋深还原成库里的值（本次编辑还没写库，库内仍是上一次的）。"""
-        precipitation = self._precipitation()
+        """把该行埋深还原成措施行的值（本次编辑还没写库）。"""
+        measure = self._measure_at(row)
         item = self._table.item(row, self._COL_DEPTH)
-        if precipitation is None or item is None or row >= len(self._ROWS):
+        if measure is None or item is None:
             return
-        _enabled, elevation, _gap, _sides = precipitation_enabled(
-            self._ROWS[row], precipitation
-        )
         self._loading = True
         try:
-            item.setText(f"{elevation:g}" if elevation >= 0 else "-")
+            item.setText(f"{float(measure.min_depth or 0.0):g}")
         finally:
             self._loading = False
 
     def _apply_range_edit(self, row: int) -> None:
-        """范围列编辑 = 改**下一已选用行**的埋深（范围就是那一行的起点）。
+        """范围列编辑 = 改**下一行**的埋深（「范围」就是下一行的起点）。
 
         不是数字或越界时提示并还原（调用方的 _refresh_range 按埋深重算）。
-        「+∞」与未选用行的「-」都只读，进不到这里。
+        末行「+∞」只读，进不到这里。
         """
         item = self._table.item(row, self._COL_RANGE)
         if item is None:
             return
-        rows = self._enabled_rows()
-        if row not in rows:
-            return
-        index = rows.index(row)
-        below = rows[index + 1] if index + 1 < len(rows) else None
+        below = row + 1 if row + 1 < self._table.rowCount() else None
         own = self._depth_value(row)
         lower = 0.0 if own is None else own
-        upper = self._depth_value(rows[index + 2]) if index + 2 < len(rows) else None
+        upper = self._depth_value(row + 2) if row + 2 < self._table.rowCount() else None
         value = range_value(item.text())
         error = None
         if value is None:
@@ -2127,7 +2263,7 @@ class PrecipitationEditDialog(FramelessDialog):
                 lower=lower,
                 lower_hint="本行的埋深",
                 upper=upper,
-                upper_hint="下一已选用行的范围",
+                upper_hint="下一行的范围",
             )
         if error is not None:
             warn_later(self, "埋深范围", error)
@@ -2143,7 +2279,7 @@ class PrecipitationEditDialog(FramelessDialog):
     def _describe_change(self, item: QTableWidgetItem | None = None) -> None:
         if item is not None and not self._loading:
             if item.column() == self._COL_RANGE:
-                # 改范围 = 改下一已选用行的埋深（会再触发一次本槽，列是埋深）
+                # 改范围 = 改下一行的埋深（会再触发一次本槽，列是埋深）
                 self._apply_range_edit(item.row())
             elif item.column() == self._COL_DEPTH:
                 self._apply_depth_edit(item.row())
@@ -2152,27 +2288,40 @@ class PrecipitationEditDialog(FramelessDialog):
         self._update_describe()
 
     def _apply_rows(self) -> None:
+        """表格 → 措施行（埋深 / 行序）；本次编辑还没落库，确认时统一 commit。"""
         if self._loading:
             return
-        precipitation = self._precipitation()
-        if precipitation is None:
+        for row in range(self._table.rowCount()):
+            measure = self._measure_at(row)
+            if measure is None:
+                continue
+            value = self._depth_value(row)
+            if value is not None:
+                measure.min_depth = value
+            measure.order_no = row
+
+    def _on_measure_type(self, measure, text: str) -> None:
+        """下拉框换措施类型：按该类型默认模板重建公式构件（同围护做法换类型）。"""
+        if self._loading or not text:
             return
-        for row_index, key in enumerate(self._ROWS):
-            check = self._table.item(row_index, self._COL_ENABLED)
-            enabled = check is not None and check.checkState() == Qt.CheckState.Checked
+        key = _MEASURE_KEY_BY_LABEL.get(text)
+        if key is None or measure.key == key:
+            return
+        set_measure_type(measure, key)
+        self._fill()
 
-            def _num(column: int, default: float) -> float:
-                item = self._table.item(row_index, column)
-                try:
-                    return float(item.text()) if item and item.text().strip() else default
-                except ValueError:
-                    return default
-
-            elevation = _num(self._COL_DEPTH, -1.0) if enabled else -1.0
-            gap = _num(self._COL_GAP, 0.0)
-            sides = _num(self._COL_SIDES, 0.0)
-            setattr(precipitation, key, format_precipitation(elevation, gap, sides))
-        # 不在此处落库：单元格编辑是未提交修改，确认时统一 commit、取消随会话回滚
+    def _on_cell_double_clicked(self, row: int, column: int) -> None:
+        """双击「公式描述」：打开构件编辑器改参数与公式（与围护做法表同款）。"""
+        if self._loading or row < 0 or column != self._COL_DESC:
+            return
+        measure = self._measure_at(row)
+        if measure is None:
+            return
+        # 默认公式是临时对象：第一次编辑时落成真实的构件行（确认才提交）
+        component = materialize_component(measure)
+        dialog = ComponentEditDialog(component, self)
+        if dialog.exec() and dialog.saved:
+            self._fill()
 
     def _confirm(self) -> None:
         self._apply_rows()
@@ -2221,11 +2370,11 @@ class PrecipitationEditDialog(FramelessDialog):
             else:  # 至沟槽顶标高
                 fields.update({"dock_h": dock, "cover50": dock, "cover": dock})
             apply_precipitation_excavation(precipitation.id, fields)
-        project_io.commit()  # 本次编辑（各井型参数 + 挖填类型）在此统一落库
+        project_io.commit()  # 本次编辑（措施行 / 公式构件 + 挖填类型）在此统一落库
         bus().principle_changed.emit()
         self.accept()
 
     def reject(self) -> None:  # noqa: N802 - Qt 命名
-        """取消：回滚会话，丢弃井型参数的全部未落库修改。"""
+        """取消：回滚会话，丢弃措施行与公式构件的全部未落库修改。"""
         orm.session().rollback()
         super().reject()

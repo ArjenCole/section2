@@ -51,6 +51,7 @@ _CALC_CACHE_TABLES = frozenset(
         "principle_width_item",
         "enclosure_work",
         "enclosure_level",
+        "precipitation_measure",
         "component",
         "component_param",
         "foundation_cushion",

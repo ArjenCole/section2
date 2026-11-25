@@ -570,20 +570,28 @@ def test_user_expression_in_output(project) -> None:
 
 
 def test_well_point_expression_with_amount_expression(project) -> None:
-    """降水量座数不预运算：CEILING(长度/井距,1)*侧数 写全，数量写算式时 /数量 不丢括号。"""
+    """降水量座数不预运算：CEILING(长度/井距,1)*侧数 写全，数量写算式时 /数量 不丢括号。
+
+    v13 起井型参数是措施行的公式构件：间隔 / 侧数是参数 A / B，座数是公式 FA，
+    这里走 AI 同一条写入口（apply_precipitation_wells）改参数。
+    """
     from app.core.models.models import PcpPrecipitation
+    from app.services.principle_edit import apply_precipitation_wells
     from sqlalchemy import select
 
     unit = project
     pp = orm.session().scalars(select(PcpPrecipitation)).first()
-    pp.light_well = "1|1.2|2"  # 阈值 1m → 深度 3m 命中轻型井点（井距 1.2m、双侧）
-    project_io.commit()
+    # 阈值 1m → 深度 3m 命中轻型井点（井距 1.2m、双侧）
+    apply_precipitation_wells(
+        pp.id, {"轻型井点": {"enabled": True, "elevation": 1, "gap": 1.2, "sides": 2}}
+    )
     element = unit_vm.create_element(unit.id, category=1, name="井点", depth="3", amount="40*2")
     unit_vm.create_pipe(element.id, mat="Ⅱ级混凝土管", dn=600, content="1")
 
     row = _results(unit)[element.id].get("降水|轻型井点|根")
-    # 除数位置的括号是必需的（/(40*2)），尾部 *数量 不需要（乘除左结合）
-    assert row.expression == "CEILING((40*2)/1.2,1)*2/(40*2)*40*2"
+    # 除数位置的括号是必需的（/(40*2)，不能写成 /40*2）；分子按通用公式代入
+    # 规则不补括号——乘除同级左结合，40*2/1.2 与 (40*2)/1.2 等价
+    assert row.expression == "CEILING(40*2/1.2,1)*2/(40*2)*40*2"
     assert row.value == pytest.approx(134.0)
     assert evaluate(row.expression) == pytest.approx(row.value)
 
@@ -595,12 +603,15 @@ def test_well_point_exact_division_keeps_count(project) -> None:
     3 座，且**输出的算式里不能出现 ROUND 之类的收敛函数**（保持 Excel 标准写法）。
     """
     from app.core.models.models import PcpPrecipitation
+    from app.services.principle_edit import apply_precipitation_wells
     from sqlalchemy import select
 
     unit = project
     pp = orm.session().scalars(select(PcpPrecipitation)).first()
-    pp.light_well = "1|1.4|1"  # 阈值 1m、井距 1.4m、单侧
-    project_io.commit()
+    # 阈值 1m、井距 1.4m、单侧
+    apply_precipitation_wells(
+        pp.id, {"轻型井点": {"enabled": True, "elevation": 1, "gap": 1.4, "sides": 1}}
+    )
     element = unit_vm.create_element(unit.id, category=1, name="整除井点", depth="3", amount="4.2")
     unit_vm.create_pipe(element.id, mat="Ⅱ级混凝土管", dn=600, content="1")
 
@@ -609,6 +620,83 @@ def test_well_point_exact_division_keeps_count(project) -> None:
     assert "ROUND" not in row.expression
     assert row.value == pytest.approx(3.0)
     assert evaluate(row.expression) == pytest.approx(row.value)
+
+
+def test_precipitation_measure_formula_is_editable(project) -> None:
+    """降水措施是公式构件：改参数（间隔 / 侧数）或公式，工程量跟着变。
+
+    v13 起座数不再写死在引擎里：默认公式 ``CEILING(count/A,1)*B/count``，
+    A = 间隔、B = 侧数；用户把公式改成别的（这里 ×2）就按新公式算。
+    """
+    from app.core.models.models import PcpPrecipitation
+    from app.core.calc.engine import load_params
+    from sqlalchemy import select
+
+    unit = project
+    pp = orm.session().scalars(select(PcpPrecipitation)).first()
+    from app.services.precipitation import materialize_component
+
+    measure = pp.measure_of("light_well")
+    measure.min_depth = 1.0
+    component = materialize_component(measure)
+    for row in component.params:
+        if row.key == "A":
+            row.value = "间隔 m|2"
+        elif row.key == "B":
+            row.value = "侧数|4"
+    project_io.commit()
+    element = unit_vm.create_element(unit.id, category=1, name="参数井点", depth="3", amount="40")
+    unit_vm.create_pipe(element.id, mat="Ⅱ级混凝土管", dn=600, content="1")
+
+    row = _results(unit)[element.id].get("降水|轻型井点|根")
+    assert row.expression == "CEILING(40/2,1)*4/40*40"
+    assert row.value == pytest.approx(80.0)
+
+    # 改公式（×2）：参数与算式一起变
+    for row in component.params:
+        if row.key == "FA":
+            row.value = "降水|轻型井点|根|CEILING(count/A,1)*B/count*2"
+    project_io.commit()
+    row = _results(unit)[element.id].get("降水|轻型井点|根")
+    assert row.expression == "CEILING(40/2,1)*4/40*2*40"
+    assert row.value == pytest.approx(160.0)
+    assert load_params(component)["FA"][1].endswith("*2")
+
+
+def test_wet_soil_custom_formula_uses_dig_variable(project) -> None:
+    """湿土排水默认公式就是引擎给的「湿土挖方」变量；改成 wet*1.1 后按公式算。
+
+    默认公式（``wet``）逐字节复用挖方算式（见基准文件），改过之后按普通公式
+    求值，挖方算式作为变量代入（顶层加减会补括号）。
+    """
+    from app.core.models.models import PcpPrecipitation
+    from sqlalchemy import select
+
+    unit = project
+    pp = orm.session().scalars(select(PcpPrecipitation)).first()
+    # 只留湿土排水：删掉四个井点行（行即选用）
+    for measure in [m for m in pp.measures if m.key != "wet_soil"]:
+        orm.session().delete(measure)
+    from app.services.precipitation import materialize_component
+
+    wet = pp.measure_of("wet_soil")
+    wet_component = materialize_component(wet)
+    project_io.commit()
+    element = unit_vm.create_element(unit.id, category=1, name="湿土", depth="3", amount="10")
+    unit_vm.create_pipe(element.id, mat="Ⅱ级混凝土管", dn=600, content="1")
+
+    base = _results(unit)[element.id].get("降水|湿土排水|m3")
+    assert base is not None and base.value > 0
+
+    for row in wet_component.params:
+        if row.key == "FA":
+            row.value = "降水|湿土排水|m3|wet*1.1"
+    project_io.commit()
+    scaled = _results(unit)[element.id].get("降水|湿土排水|m3")
+    assert scaled.value == pytest.approx(base.value * 1.1)
+    # 挖方算式作为 wet 变量代入（顶层加减补括号），再乘 1.1
+    assert scaled.expression.startswith("(") and "*1.1" in scaled.expression
+    assert evaluate(scaled.expression) == pytest.approx(scaled.value)
 
 
 def test_steps_match_expression(project) -> None:

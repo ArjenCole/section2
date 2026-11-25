@@ -89,7 +89,13 @@ CONVENTIONS_TEXT = f"""\
 ## 单位与格式
 - 图集查询（resolve_atlas）返回的 od/id/t/a/c1/c2/workwidth/groove_b 单位是 mm；
   groove_b 例外：已换算为 m。
-- 降水井型存储格式 "深度阈值|井距|侧数"，阈值 -1 表示不启用。
+- 降水措施（v13 起）是行 + 公式构件（与围护做法同构，行可自由增删）：
+  每行 {{key, min_depth, component}}，构件参数 A = 间隔 m、B = 侧数，公式
+  FA = 座数（默认 `CEILING(count/A,1)*B/count`，每延米）；湿土排水的公式默认
+  是引擎提供的 `wet` 变量（= 沟槽深度−1m 断面挖方）。set_precipitation_wells
+  仍按旧口径 {{enabled, elevation, gap, sides}} 写：enabled=false 删该井型的行、
+  true 没有行就新建（gap/sides 落到参数 A/B）；自定义公式走
+  update_component_params 改 FA。
 - 构件参数（component_param）值格式 "显示名|表达式"；update_component_params
   按 key 传 {{display, expression}}。
 - 面宽原则宽度表：按管径分档（行 {{pipe_type, dn, width, kind}}），dn 为

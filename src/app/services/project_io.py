@@ -47,7 +47,6 @@ from app.core.models.models import (
     DOCK_COVER_H_DEFAULT,
     GROOVE_WIDTH_WORK,
     MULTI_LEVEL_TEXT,
-    PRECIPITATION_DEFAULTS,
     BasicInfo,
     Component,
     ComponentParam,
@@ -62,7 +61,6 @@ from app.core.models.models import (
     Unit,
     WidthItem,
     dock_cover_h_for,
-    format_precipitation,
 )
 
 class ProjectIoError(orm.ProjectFileError):
@@ -1025,16 +1023,17 @@ def create_enclosure(name: str = "新围护原则") -> PcpEnclosure | None:
 
 
 def create_precipitation(name: str = "新增挖填原则") -> PcpPrecipitation | None:
-    """新建挖填降水原则（井型取旧版构造函数默认值，挖填类型取列默认）。重名自动加后缀。"""
+    """新建挖填降水原则（五种措施取旧版构造函数默认值，挖填类型取列默认）。重名自动加后缀。"""
     if not orm.is_open():
         return None
+    from app.services.precipitation import apply_default_measures
+
     session = orm.session()
     precipitation = PcpPrecipitation(
         name=unique_principle_name(name or "新增挖填原则", precipitation_names()),
         order_no=next_order_no(PcpPrecipitation),
     )
-    for key, (elevation, gap, sides) in PRECIPITATION_DEFAULTS.items():
-        setattr(precipitation, key, format_precipitation(elevation, gap, sides))
+    apply_default_measures(precipitation)
     session.add(precipitation)
     commit()
     return precipitation
@@ -1330,14 +1329,22 @@ def export_foundation_spcp(foundation_id: int, path: str | Path) -> Path:
 
 
 def export_precipitation_spcp(precipitation_id: int, path: str | Path) -> Path:
-    """导出挖填降水原则为 *.spcp（井型 + v10 起并入的挖填类型，拼写沿用旧版）。"""
+    """导出挖填降水原则为 *.spcp（井型 + v10 起并入的挖填类型，拼写沿用旧版）。
+
+    井型仍按旧版五个标签（``"深度|间隔|侧数"``）写出：v13 起原则内部是措施行 +
+    公式构件，这里按措施还原成旧格式（间隔 / 侧数取参数 A / B），保证与 1.0 /
+    旧 2.0 的 spcp 互认；公式与自定义参数不进 spcp（旧格式没有承载位置）。
+    """
+    from app.services.precipitation import well_strings
+
     precipitation = orm.session().get(PcpPrecipitation, precipitation_id)
     if precipitation is None:
         raise ProjectIoError("降水原则不存在。")
     root = ET.Element(_SPCP_PP_ROOT)
     SubElement(root, "Name").text = precipitation.name
+    values = well_strings(precipitation)
     for field, tag in _PRECIPITATION_XML_KEYS:
-        SubElement(root, tag).text = getattr(precipitation, field)
+        SubElement(root, tag).text = values.get(field, "0|0|0")
     for field, tag, _default in _EXCAVATION_XML_KEYS:
         SubElement(root, tag).text = getattr(precipitation, field)
     SubElement(root, _COVER_H_XML_TAG).text = _number_text(precipitation.cover_h)
@@ -1406,10 +1413,18 @@ def import_spcp(path: str | Path) -> tuple[str, str]:
         commit()
         return "foundation", foundation.name
     if root.tag == _SPCP_PP_ROOT:
+        from app.services.precipitation import measures_from_well_strings
+
         name = unique_principle_name(_text_of(root, "Name", "导入挖填降水原则"), precipitation_names())
         precipitation = PcpPrecipitation(name=name, order_no=next_order_no(PcpPrecipitation))
-        for field, tag in _PRECIPITATION_XML_KEYS:
-            setattr(precipitation, field, _text_of(root, tag, "0|0|0"))
+        # 旧格式的五个井型标签（"深度|间隔|侧数"）→ 措施行 + 默认公式
+        measures_from_well_strings(
+            precipitation,
+            {
+                field: _text_of(root, tag, "0|0|0")
+                for field, tag in _PRECIPITATION_XML_KEYS
+            },
+        )
         for field, tag, default in _EXCAVATION_XML_KEYS:
             setattr(precipitation, field, _text_of(root, tag, default))
         # 旧版 spcp 没有 CoverH：按四个材质字段反推管顶以上高度（cm）
@@ -1632,8 +1647,9 @@ def _seed_default_principles(session, spec: NewProjectSpec) -> None:
         excvt=spec.precipitation_excvt or "Ⅲ类土",
         order_no=0,
     )
-    for key, (elevation, gap, sides) in PRECIPITATION_DEFAULTS.items():
-        setattr(precipitation, key, format_precipitation(elevation, gap, sides))
+    from app.services.precipitation import apply_default_measures
+
+    apply_default_measures(precipitation)
     session.add(precipitation)
 
     width = PcpWidth(name=spec.width_name or "默认面宽原则", order_no=0)
