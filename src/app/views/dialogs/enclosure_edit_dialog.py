@@ -6,7 +6,8 @@
   降水原则、原「管道基础」板块移到地基原则；
 * 底部「取消 / 确认」按钮（与地基处理原则窗体同款常规按钮，Apple HIG：
   取消在左、确认在右）；
-* 主表格 7 列：埋深 / 范围 / 围护类型 / 围护形式描述 / 止水类型 / 止水形式描述 /
+* 主表格 7 列：埋深 / 范围（两列表头合并为「埋深范围 m」，数据区仍是两列，
+  见 MergedHeaderCell）/ 围护类型 / 围护形式描述 / 止水类型 / 止水形式描述 /
   按钮列（「+」在按钮列表头格，每行行尾「-」删该行，见 RowButtonColumn），
   首行埋深恒 0 且只读，Insert /「+」插入做法：有选中行时插到该行下方、埋深取
   上下两行中值，无选中行时追加到最后（埋深 = 末行 + 3.5），
@@ -47,6 +48,7 @@ from app.views.dialogs.principle_dialogs import (
 )
 from app.views.widgets.cell_fill_table import CellFillTable
 from app.views.widgets.frameless_dialog import FramelessDialog, FramelessMessageBox
+from app.views.widgets.merged_header import MergedHeaderCell
 from app.views.widgets.platform_buttons import (
     CANCEL_TEXT,
     OK_TEXT,
@@ -89,6 +91,14 @@ class EnclosureEditDialog(FramelessDialog):
 
         table_row = QHBoxLayout()
         self._work_table = _WorkTable()
+        # 埋深 / 范围两列表示一段埋深区间：表头合成一格「埋深范围 m」，
+        # 数据区仍是两列（左列区间起点、右列区间终点，见 MergedHeaderCell）
+        self._depth_range_header = MergedHeaderCell(
+            self._work_table,
+            _COL_DEPTH,
+            2,
+            tooltip="埋深范围 m：左列区间起点、右列区间终点（末行 +∞）",
+        )
         self._work_table.insert_requested.connect(lambda: self._insert_work())
         self._work_table.delete_requested.connect(self._delete_selected_works)
         self._work_table.row_move_requested.connect(self._move_work_row)

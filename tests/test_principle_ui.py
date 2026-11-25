@@ -876,6 +876,150 @@ def test_width_dialog_dn_tier_rows(qapp, project) -> None:
         dialog.reject()
 
 
+# --------------------------------------------------------------------------- #
+# 范围列表头合并：两列表示一个区间，表头合成一格、数据区仍是两列
+# --------------------------------------------------------------------------- #
+def _assert_merged_header(qapp, table, cell, text: str) -> None:
+    """合并表头格：文字对、横跨两列（末节右边线留 1px）、随列宽变化重摆。
+
+    合并只发生在表头——被合并的两列照旧存在，各自的原表头文字也保留
+    （合并格盖在上面；万一合并格不显示，退回原来的两格，数据列不受影响）。
+    """
+    from PySide6.QtCore import Qt
+
+    header = table.horizontalHeader()
+    label = cell.label
+    first, span = cell.span
+    last = first + span - 1
+    assert label.parentWidget() is header
+    assert label.property("role") == "merged-header"
+    # 只是“画”在表头上：列宽拖动的边界照旧可用，合并格不拦鼠标
+    assert label.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    assert cell.text == text and label.text() == text
+    assert label.isVisible()
+    # 合并格左缘 = 首列左缘，右缘 = 末列右边线前 1px（那条线留给分节自己画）
+    rect = label.geometry()
+    assert rect.x() == max(0, header.sectionViewportPosition(first))
+    assert rect.right() + 2 == (
+        header.sectionViewportPosition(last) + header.sectionSize(last)
+    )
+    assert rect.height() == header.height() - 1
+    # 内部那条分节竖线（首列右边线）落在合并格内 → 表头看不见它
+    assert rect.x() <= header.sectionViewportPosition(last) - 1 <= rect.right()
+    # 确实盖住了两列（比任一单列都宽），中间的分隔线才看不见
+    assert rect.width() > header.sectionSize(first)
+    # 拖动列宽后跟着重摆（加宽首列：合并格右缘仍在可视区内，不涉及裁剪）
+    header.resizeSection(first, header.sectionSize(first) + 30)
+    qapp.processEvents()
+    assert label.geometry().right() + 2 == (
+        header.sectionViewportPosition(last) + header.sectionSize(last)
+    )
+    # 被合并的列整列隐藏时一起藏，恢复后重新出现（列显隐没有信号，靠重绘兜底，
+    # 延后一轮事件循环才重摆）
+    table.setColumnHidden(last, True)
+    for _ in range(2):
+        qapp.processEvents()
+    assert not label.isVisible()
+    table.setColumnHidden(last, False)
+    for _ in range(2):
+        qapp.processEvents()
+    assert label.isVisible()
+
+
+def test_merged_range_header_text_fusion() -> None:
+    """合并表头文字 = 两个单元格文字融合：「范围」插在单位前，无单位直接接上。"""
+    from app.views.widgets.merged_header import merged_range_text
+
+    assert merged_range_text("管径 mm") == "管径范围 mm"
+    assert merged_range_text("埋深 m") == "埋深范围 m"
+    assert merged_range_text("埋深") == "埋深范围"
+
+
+def test_enclosure_dialog_depth_range_header_merged(qapp, project) -> None:
+    """围护做法表：埋深 / 范围两列表头合成「埋深范围 m」，数据区仍是两列。"""
+    from app.views.dialogs.enclosure_edit_dialog import EnclosureEditDialog
+
+    dialog = EnclosureEditDialog(project_io.enclosures()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        table = dialog._work_table
+        cell = dialog._depth_range_header
+        assert table.columnCount() == 7  # 数据列一列没少
+        assert cell.span == (0, 2)
+        # 原两格表头文字保留（列宽按它们量，合并格只盖显示）
+        assert table.horizontalHeaderItem(0).text() == "埋深 m"
+        assert table.horizontalHeaderItem(1).text() == "范围"
+        _assert_merged_header(qapp, table, cell, "埋深范围 m")
+        # 重建做法表（_fill）后仍盖住两列
+        dialog._fill()
+        qapp.processEvents()
+        assert cell.label.isVisible()
+    finally:
+        dialog.close()
+
+
+def test_width_dialog_dn_range_header_merged(qapp, project) -> None:
+    """面宽原则四张管径档表：管径 / 范围两列表头合成「管径范围 mm」。"""
+    from app.core.models.models import WIDTH_KIND_GROOVE_B, WIDTH_KIND_WORK
+    from app.views.dialogs.principle_dialogs import WidthEditDialog
+
+    dialog = WidthEditDialog(project_io.width_principles()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        # 两种口径页各四张表，每张表都有合并表头
+        for kind in (WIDTH_KIND_WORK, WIDTH_KIND_GROOVE_B):
+            for table, _category in dialog._tables[kind]:
+                cell = dialog._dn_headers[table]
+                assert cell.span == (0, 2)
+                assert table.columnCount() == 4  # 管径 / 范围 / 宽度 / 按钮列
+                assert table.horizontalHeaderItem(0).text() == "管径 mm"
+                assert table.horizontalHeaderItem(1).text() == "范围"
+                assert cell.text == "管径范围 mm"
+        _assert_merged_header(
+            qapp,
+            dialog._tables[WIDTH_KIND_WORK][0][0],
+            dialog._dn_headers[dialog._tables[WIDTH_KIND_WORK][0][0]],
+            "管径范围 mm",
+        )
+        # 切到沟槽宽度口径：另一页的四张表显示后合并格也贴住两列
+        dialog._mode_group.button(1).click()
+        qapp.processEvents()
+        table = dialog._tables[WIDTH_KIND_GROOVE_B][0][0]
+        cell = dialog._dn_headers[table]
+        assert cell.label.isVisible()
+        assert cell.label.geometry().right() + 2 == (
+            table.horizontalHeader().sectionViewportPosition(1)
+            + table.horizontalHeader().sectionSize(1)
+        )
+    finally:
+        dialog.close()
+
+
+def test_precipitation_dialog_depth_range_header_merged(qapp, project) -> None:
+    """降水井型表：埋深 / 范围两列表头合成「埋深范围」（整表居中对齐照旧）。"""
+    from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
+
+    dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        table = dialog._table
+        cell = dialog._depth_range_header
+        assert table.columnCount() == 6  # 措施名称 / 选用 / 埋深 / 范围 / 侧数 / 间隔
+        assert cell.span == (2, 2)
+        assert table.horizontalHeaderItem(2).text() == "埋深"
+        assert table.horizontalHeaderItem(3).text() == "范围"
+        _assert_merged_header(qapp, table, cell, "埋深范围")
+        # 与整表一致：合并格文字居中
+        from PySide6.QtCore import Qt
+
+        assert cell.label.alignment() & Qt.AlignmentFlag.AlignHCenter
+    finally:
+        dialog.close()
+
+
 def test_width_dialog_dn_add_inserts_below_selected_cell(qapp, project) -> None:
     """管径档表「+」：有选中单元格时插到该行下方，管径取上下两行起点的
     平均值（范围列随下一行管径重算），宽度默认沿用上一行；末行选中时没有

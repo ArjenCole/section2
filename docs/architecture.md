@@ -309,6 +309,19 @@ alpha.2 的按钮观感（`bg_card` 卡片底、6px 圆角、默认按钮主色�
 恢复全局不透明底，QWidget 子类容器（TreePanel/AiPanel 等）在各自 objectName 规则里
 显式写底色；对话框内部用 `QDialog .QWidget` 保持透明（body 自带 bg_dialog）。
 
+**跨列表头合并（范围列）**：范围类表格是**两列表示一个区间**（左列区间起点、右列
+区间终点）——围护做法表「埋深 m / 范围」、面宽原则管径档表「管径 mm / 范围」、
+挖填降水井型表「埋深 / 范围」。表头要把这两格合成一格，文字按原两格融合
+（「埋深范围 m」「管径范围 mm」「埋深范围」），但 Qt 的 `QHeaderView` 不支持列头
+合并（`QTableView.setSpan` 只作用于数据格）。做法见
+`views/widgets/merged_header.py`：在表头上盖一个 `QLabel`（`role="merged-header"`）
+横跨这两列，把中间的分节竖线和两节各自的表头文字一起盖住，底边 / 右边各留 1px
+露出分节自己画的分割线；底色 / 字色 / 内边距由 `theme.py` 的
+`QHeaderView QLabel[role="merged-header"]` 规则给出，与 `QHeaderView::section`
+完全一致，明暗主题下都看不出接缝。列宽拖动 / 横向滚动 / 表头改高 / 列显隐都会
+重摆（列显隐没有信号，借表头 viewport 的重绘兜底）；数据区仍是原来的两列
+（各自可编辑、可拖动列宽）。
+
 ## Windows 上的启动前置：系统 ICU 预加载
 
 `src/app/__init__.py` 在导入 PySide6 之前会按绝对路径加载 `%SystemRoot%\System32\icuuc.dll`。

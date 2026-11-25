@@ -558,6 +558,16 @@ QHeaderView::section:last { border-right: none; }
    最后一行与首列之间缺一条竖线（构件编辑器右侧两表尤为明显） */
 QHeaderView[headerKind="vertical"]::section:last { border-right: 1px solid $table_grid; }
 QHeaderView::section:hover { background-color: $bg_hover; }
+/* 跨列表头（范围列的两节合并成一格，见 widgets/merged_header.py）：盖住
+   两节之间的竖线与各自的原文字，外观与 QHeaderView::section 一致；底边 /
+   右边留出 1px 由分节自己画分割线，所以这里不写 border */
+QHeaderView QLabel[role="merged-header"] {
+    background-color: $bg_window;
+    color: $text_secondary;
+    font-weight: 500;
+    border: none;
+    padding: 8px 10px;
+}
 QTableCornerButton::section { background-color: $bg_window; border: none; }
 /* 明细面板页签里的表格（cardHeader=true）：行头 / 列头 / 左上角块底色与
    页签页面同色（各页 role="panel" 底为 bg_card），避免白底页面配灰底表头 */
@@ -626,6 +636,11 @@ QDialog QTableWidget, QDialog QTableView, QDialog QTreeWidget, QDialog QListView
     background-color: $bg_card;
 }
 QDialog QHeaderView::section { background-color: $bg_card; color: $text_secondary; }
+/* 跨列表头格（范围列合并，见 widgets/merged_header.py）跟随对话框里表头底色 */
+QDialog QHeaderView QLabel[role="merged-header"] { background-color: $bg_card; }
+QTableWidget[cardHeader="true"] QHeaderView QLabel[role="merged-header"] {
+    background-color: $bg_card;
+}
 QDialog #FramelessTitleBar, QDialog #FramelessDialogBody { background-color: $bg_dialog; }
 /* Qt 的 QSS 背景只有在规则带 border 时才按圆角裁剪（走 border 盒子路径），
    没有 border 的规则背景一律方角填充——这里和下面的圆角规则都要带 border。

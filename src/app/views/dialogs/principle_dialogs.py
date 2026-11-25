@@ -12,8 +12,9 @@ FoundationEditDialog，复刻 FormPE / FormPF）与横条等处复用：
   一张管径档表从左到右（GB 50268 数值整表预填）；包封埋管/箱涵-管廊不分档、
   恒按工作面宽方式，用堆叠页之外的常驻文本框编辑）；
 * :class:`PrecipitationEditDialog` —— 挖填降水原则编辑（FormPrecipitation：
-  左侧「挖填类型」面板 + 右侧井型表（措施名称 / 选用 / 埋深 / 范围 / 侧数 /
-  间隔，五种井型）左右布置；v10 起原降水措施原则并入挖填类型。
+  左侧「挖填类型」面板 + 右侧井型表（措施名称 / 选用 / 埋深范围 / 侧数 /
+  间隔，五种井型；埋深与范围两列表头合并成一格，见 MergedHeaderCell）左右
+  布置；v10 起原降水措施原则并入挖填类型。
 
 持久化约定（原版“编辑副本、确认生效”）：编辑过程只写共享会话不 commit，
 「确认」才统一落库，「取消」回滚会话整体丢弃——编辑期间落库会让“取消修改”
@@ -79,6 +80,7 @@ from app.services import project_io
 from app.services.steel_products import SteelProduct, kind_for_param, products_of
 from app.views.widgets.cell_fill_table import CellFillTable
 from app.views.widgets.frameless_dialog import FramelessDialog, FramelessMessageBox
+from app.views.widgets.merged_header import MergedHeaderCell
 from app.views.widgets.platform_buttons import (
     CANCEL_TEXT,
     OK_TEXT,
@@ -1038,9 +1040,10 @@ class WidthEditDialog(FramelessDialog):
     选择而不是 tab——tab 暗示两页并存、可并列浏览，与“选一个”的语义不符。
 
     宽度表按管径分档（1.0 口径）：「开槽埋管」圆角线框内是分段控件 + 口径
-    说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径 mm /
-    范围 / 宽度，首行管径恒 0 只读、范围列自下一行管径推算、末行 +∞，行尾
-    「-」删行；「+」有选中单元格时插到该行下方、管径取上下两行起点的平均值、
+    说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径范围 /
+    宽度，其中「管径 mm」与「范围」两列表头合并成一格「管径范围 mm」，
+    见 MergedHeaderCell；首行管径恒 0 只读、范围列自下一行管径推算、末行 +∞，
+    行尾「-」删行；「+」有选中单元格时插到该行下方、管径取上下两行起点的平均值、
     宽度沿用上一行，无选中时追加到表尾），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
     相邻档合并，如刚性接口默认 4 档）。包封埋管 / 箱涵-管廊**不分档、
     恒按工作面宽方式**参与槽底宽推算（无论选哪种口径），用线框之外的常驻
@@ -1080,6 +1083,8 @@ class WidthEditDialog(FramelessDialog):
         self._tables: dict[str, list[tuple[_DepthTable, str]]] = {}
         #: 管径档表 -> 行尾按钮列
         self._row_buttons: dict[_DepthTable, RowButtonColumn] = {}
+        #: 管径档表 -> 「管径范围 mm」合并表头格
+        self._dn_headers: dict[_DepthTable, MergedHeaderCell] = {}
         #: 包封埋管 / 箱涵-管廊工作面宽（单值，堆叠页之外常驻）
         self._encased_edit: QLineEdit | None = None
         self._box_gallery_edit: QLineEdit | None = None
@@ -1180,6 +1185,14 @@ class WidthEditDialog(FramelessDialog):
             # 3 列数据 + 1 列行尾「-」按钮（RowButtonColumn.attach 钉最后一列）
             table = _DepthTable(0, 4)
             table.setHorizontalHeaderLabels(["管径 mm", "范围", "宽度 mm", ""])
+            # 管径 / 范围两列表示一段管径区间：表头合成一格「管径范围 mm」，
+            # 数据区仍是两列（左列区间起点、右列区间终点，见 MergedHeaderCell）
+            self._dn_headers[table] = MergedHeaderCell(
+                table,
+                self._COL_DN,
+                2,
+                tooltip="管径范围 mm：左列区间起点、右列区间终点（末行 +∞）",
+            )
             table.verticalHeader().setVisible(False)
             table.verticalHeader().setDefaultSectionSize(24)
             fixed_width_behavior(table)
@@ -1510,8 +1523,9 @@ class PrecipitationEditDialog(FramelessDialog):
     v10 起「挖填类型」面板（开挖类型 / 坞塝材质 / 坞塝回填 / 顶部回填，原属
     围护原则窗体）并入本窗体，与井型面板左右布置。
 
-    井型表格列沿用 1.0：措施名称 / 选用 / 埋深 / 范围 / 侧数 / 间隔（旧版“道数”
-    字段改用“侧数”表达），行序同 1.0（湿土排水 → 深井）；未选用行埋深、
+    井型表格列沿用 1.0：措施名称 / 选用 / 埋深范围 / 侧数 / 间隔（旧版“道数”
+    字段改用“侧数”表达；「埋深」与「范围」两列表头合并成一格，见
+    MergedHeaderCell），行序同 1.0（湿土排水 → 深井）；未选用行埋深、
     范围显示“-”且只读，已选用行的范围自最深已选用行向浅处推算
     （+∞ → 下一已选用行埋深，旧版 FlashFm）；下方实时给出挖填方 + 降水描述
     （一段正常文字，随窗体宽度自动换行，见 :func:`precipitation_text`），
@@ -1582,6 +1596,14 @@ class PrecipitationEditDialog(FramelessDialog):
         self._table.verticalHeader().setVisible(False)  # 行标识已由“措施名称”列承担
         header = self._table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        # 埋深 / 范围两列表示一段埋深区间：表头合成一格「埋深范围」，
+        # 数据区仍是两列（左列区间起点、右列区间终点，见 MergedHeaderCell）
+        self._depth_range_header = MergedHeaderCell(
+            self._table,
+            self._COL_DEPTH,
+            2,
+            tooltip="埋深范围：左列区间起点、右列区间终点（最深行 +∞）",
+        )
         # 固定列宽（可拖动）：初始列宽由 _fill 装填后按内容定一次（措施名称列
         # 不低于 110），之后不随窗体拉伸；总宽超出窗体即出横向滚动条
         fixed_width_behavior(self._table)

@@ -1,0 +1,167 @@
+"""跨列表头格：把相邻两列的表头在视觉上合成一个单元格。
+
+范围类的表格列（围护做法表的「埋深 m / 范围」、面宽原则管径档表的
+「管径 mm / 范围」、降水井型表的「埋深 / 范围」）都是**两列表示一个区间**：
+左列是区间起点、右列是终点。两列各占一个表头格时，读者要自己把
+「埋深 m」和「范围」拼起来才知道这是一段区间，表头还被一条竖线劈开。
+
+Qt 的 QHeaderView 不支持列头合并（``QTableView.setSpan`` 只作用于数据格），
+所以这里沿用 :mod:`app.views.widgets.row_button_column` 的做法：在表头上
+盖一个子控件，横跨要合并的几节，把中间那条分节竖线和两节各自的表头文字
+一起盖住；控件底边 / 右边各留 1px，露出分节自己画的表格分割线。底色 /
+字色 / 内边距由 ``theme.py`` 里 ``QHeaderView QLabel[role="merged-header"]``
+规则给出，与 ``QHeaderView::section`` 完全一致，合并格与左右相邻的列头之间
+看不出接缝。
+
+数据区仍是原来的两列（各自可编辑、可拖动列宽）：合并只发生在表头。
+
+列宽拖动、横向滚动、表头改高、列显隐都会重新摆放；表格重建表头
+（``setHorizontalHeaderLabels``）不影响本控件（按列号定位，与表头文字无关）。
+"""
+
+from __future__ import annotations
+
+import shiboken6
+from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer
+from PySide6.QtWidgets import QLabel, QTableWidget
+
+#: 合并格底边 / 右边各留出的像素：分节自己的 border-bottom / border-right
+#: 就画在最后 1px 上，留出来才不会把表格分割线盖掉
+_EDGE = 1
+
+
+def merged_range_text(first_text: str) -> str:
+    """范围列合并后的表头文字：「管径 mm」+「范围」→「管径范围 mm」。
+
+    「范围」插在单位前面（无单位时直接接在文字后面），所以
+    「埋深 m」→「埋深范围 m」、「管径 mm」→「管径范围 mm」、「埋深」→
+    「埋深范围」。
+    """
+    base, _, unit = first_text.rpartition(" ")
+    return f"{base}范围 {unit}" if base else f"{first_text}范围"
+
+
+class MergedHeaderCell(QObject):
+    """横跨 ``span`` 列的表头格（盖住分节文字与分节之间的竖线）。
+
+    本对象由表格持有（QObject 父对象是表格），合并格控件挂在表头上，表格
+    销毁时一起销毁；调用方一般存到自己的属性上（测试 / 调试要读文字与几何）。
+    """
+
+    def __init__(
+        self,
+        table: QTableWidget,
+        first: int,
+        span: int = 2,
+        *,
+        text: str | None = None,
+        tooltip: str = "",
+    ) -> None:
+        super().__init__(table)
+        self._table = table
+        self._header = table.horizontalHeader()
+        #: 分节都画在表头的 viewport 里（重绘事件也落在它上面，见 eventFilter）
+        self._viewport = self._header.viewport()
+        self._first = first
+        self._span = max(1, span)
+        if text is None:
+            text = merged_range_text(self._header_text(first))
+        self.label = QLabel(self._header)
+        self.label.setProperty("role", "merged-header")
+        self.label.setText(text)
+        self.label.setToolTip(tooltip or text)
+        # 对齐跟表头走（井型表整表居中、其余表格用表头默认对齐），合并格与
+        # 相邻列头的文字位置一致
+        self.label.setAlignment(
+            self._header.defaultAlignment() | Qt.AlignmentFlag.AlignVCenter
+        )
+        # 表头自己收鼠标事件（列宽拖动的边界照旧可用），合并格只是“画”在上面
+        self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        header = self._header
+        header.sectionResized.connect(self.place)
+        # 单列宽度变化只发 sectionResized，不重发 geometriesChanged（同
+        # RowButtonColumn 的注释）；两者都跟，横向滚动再跟一次
+        header.geometriesChanged.connect(self.place)
+        header.sectionMoved.connect(self.place)
+        table.horizontalScrollBar().valueChanged.connect(self.place)
+        # 表头改高（缩放 / 换主题字体）跟表头自己；重绘事件落在表头的
+        # viewport 上（QAbstractItemView 的绘制都在 viewport），列显隐没有
+        # 信号、只让表头重画，借 viewport 的重绘补一次摆放
+        header.installEventFilter(self)
+        self._viewport.installEventFilter(self)
+        self.place()
+
+    # ------------------------------------------------------------------ 摆放
+    def place(self, *_args) -> None:
+        """按当前列宽 / 滚动位置重摆合并格；被合并的列不可见时一起藏起来。"""
+        if not self._alive():
+            return  # 表头已随表格销毁（挂起的延迟摆放会晚于销毁一步）
+        rect = self._expected_rect()
+        if rect is None:
+            self.label.hide()
+            return
+        if self.label.geometry() != rect:
+            self.label.setGeometry(rect)
+        self.label.show()
+
+    def _alive(self) -> bool:
+        """表头 / viewport 的 C++ 对象是否还在（关闭弹窗时过滤器还会被调到）。"""
+        return shiboken6.isValid(self._header) and shiboken6.isValid(self._viewport)
+
+    def _expected_rect(self) -> QRect | None:
+        """合并格该占的矩形；列不存在 / 被隐藏 / 还没布局（宽高为 0）时 None。"""
+        header = self._header
+        first, span = self._first, self._span
+        last = first + span - 1
+        if (
+            first < 0
+            or last >= header.count()
+            or header.isSectionHidden(first)
+            or header.isSectionHidden(last)
+        ):
+            return None
+        start = header.sectionViewportPosition(first)
+        end = header.sectionViewportPosition(last) + header.sectionSize(last)
+        viewport = self._viewport
+        left = max(0, start)
+        right = min(viewport.width(), end)
+        width = right - left - _EDGE  # 末节右分割线留给分节自己画
+        height = max(viewport.height(), header.height()) - _EDGE  # 底部分割线同上
+        if width <= 0 or height <= 0:
+            return None
+        return QRect(left, 0, width, height)
+
+    def _in_place(self) -> bool:
+        """合并格是否已经摆到位（只读判断，供重绘兜底用）。"""
+        rect = self._expected_rect()
+        if rect is None:
+            return not self.label.isVisible()
+        return self.label.isVisible() and self.label.geometry() == rect
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt 命名
+        if not self._alive():
+            return False
+        if watched is self._header:
+            if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+                self.place()
+        elif watched is self._viewport:
+            if event.type() == QEvent.Type.Paint and not self._in_place():
+                # 列显隐没有信号（setColumnHidden 只让表头重画），借重绘补一次
+                # 摆放；paint 里不能改子控件几何，延到下一轮事件循环
+                QTimer.singleShot(0, self, self.place)
+        return super().eventFilter(watched, event)
+
+    # ------------------------------------------------------------------ 数据
+    def _header_text(self, column: int) -> str:
+        item = self._table.horizontalHeaderItem(column)
+        return item.text() if item is not None else ""
+
+    @property
+    def text(self) -> str:
+        """合并后的表头文字（测试与调试用）。"""
+        return self.label.text()
+
+    @property
+    def span(self) -> tuple[int, int]:
+        """合并的 ``(起始列, 列数)``。"""
+        return self._first, self._span
