@@ -12,6 +12,8 @@
   首行埋深恒 0 且只读，Insert /「+」插入做法：有选中行时插到该行下方、埋深取
   上下两行中值，无选中行时追加到最后（埋深 = 末行 + 3.5），
   Delete 删除（全删时提示“至少需要一种围护做法。”）；
+* 埋深 / 范围是同一段区间的两个端点：范围列 = 下一行的埋深（末行 +∞ 只读），
+  改范围与改下一行的埋深等价，编辑哪一格另一格都跟着变（_apply_range_edit）；
 * 拖动行调整做法顺序：一次只拖按下的那一行（多选时也一样），落点线画在插入
   位置，松手后按新顺序重排 order_no，并把原有的一组埋深阈值升序贴回去
   （首行恒 0，与只读首行一致；阈值与顺序同向，否则「范围」列倒挂、计算取错）；
@@ -184,7 +186,12 @@ class EnclosureEditDialog(FramelessDialog):
                 range_item = QTableWidgetItem(
                     "+∞" if row_index + 1 >= len(works) else f"{works[row_index + 1].min_depth:g}"
                 )
-                range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if row_index + 1 >= len(works):
+                    # 末行范围恒 +∞（没有下一种做法），只读
+                    range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                else:
+                    # 范围 = 下一行的埋深：两格是同一个阈值的两种看法，都能改
+                    range_item.setToolTip("双击编辑：等于下一行的埋深")
                 table.setItem(row_index, _COL_RANGE, range_item)
 
                 table.setItem(row_index, _COL_ECLS_DIS, self._readonly_item(self._ecls_discribe(work)))
@@ -218,6 +225,8 @@ class EnclosureEditDialog(FramelessDialog):
         # 创建之前，会把下拉列压窄、表头文字整体移位，视觉上字体忽粗忽细
         for column in (_COL_DEPTH, _COL_RANGE, _COL_ECLS_CAT, _COL_WS_CAT):
             table.resizeColumnToContents(column)
+        # 埋深 / 范围是同一段区间的两个端点：合并表头下取等宽
+        self._depth_range_header.equalize_widths()
         # 围护形式描述固定宽（可拖动调整）；止水形式描述初始同宽，窗体可见时
         # 再按可视区收窄（_fit_desc_column），总宽刚好不出横向滚动条
         for column in (_COL_ECLS_DIS, _COL_WS_DIS):
@@ -267,16 +276,34 @@ class EnclosureEditDialog(FramelessDialog):
 
     # ------------------------------------------------------------------ 表格交互
     def _on_cell_changed(self, row: int, column: int) -> None:
-        if self._loading or column != _COL_DEPTH or row <= 0:
+        if self._loading:
             return
-        work = self._work_at(row)
-        item = self._work_table.item(row, _COL_DEPTH)
-        if work is None or item is None:
-            return
-        try:
-            work.min_depth = float(item.text())
-        except ValueError:
-            pass
+        if column == _COL_DEPTH and row > 0:
+            work = self._work_at(row)
+            item = self._work_table.item(row, _COL_DEPTH)
+            if work is None or item is None:
+                return
+            try:
+                work.min_depth = float(item.text())
+            except ValueError:
+                pass
+            self._fill()
+        elif column == _COL_RANGE:
+            self._apply_range_edit(row)
+
+    def _apply_range_edit(self, row: int) -> None:
+        """范围列编辑 = 改**下一行**的埋深（「范围」就是下一行的起点）。
+
+        两格是同一个阈值的两种看法：改上面一行的范围，下面一行的埋深跟着变。
+        末行「+∞」只读、进不到这里；填的不是数字时按模型重填（等于撤销）。
+        """
+        item = self._work_table.item(row, _COL_RANGE)
+        next_work = self._work_at(row + 1)
+        if item is not None and next_work is not None:
+            try:
+                next_work.min_depth = float(item.text())
+            except ValueError:
+                pass
         self._fill()
 
     def _on_cell_double_clicked(self, row: int, column: int) -> None:

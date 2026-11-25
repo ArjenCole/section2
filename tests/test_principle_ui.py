@@ -1020,6 +1020,135 @@ def test_precipitation_dialog_depth_range_header_merged(qapp, project) -> None:
         dialog.close()
 
 
+# --------------------------------------------------------------------------- #
+# 范围列联动编辑：两列等宽，右列可改（= 改下一行的左列），+∞ 只读
+# --------------------------------------------------------------------------- #
+def test_range_columns_equal_width(qapp, project) -> None:
+    """范围两列等宽：合并表头下两列是同一区间的两个端点，宽度取齐且拖动联动。"""
+    from app.views.dialogs.enclosure_edit_dialog import EnclosureEditDialog
+    from app.views.dialogs.principle_dialogs import (
+        PrecipitationEditDialog,
+        WidthEditDialog,
+    )
+
+    enclosure = EnclosureEditDialog(project_io.enclosures()[0].id)
+    width = WidthEditDialog(project_io.width_principles()[0].id)
+    precipitation = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        for dialog in (enclosure, width, precipitation):
+            dialog.show()
+        qapp.processEvents()
+        pairs = [(enclosure._work_table, 0)]
+        pairs += [(table, 0) for tables in width._tables.values() for table, _c in tables]
+        pairs.append((precipitation._table, 2))
+        for table, first in pairs:
+            # 等宽：区间两个端点一样宽
+            assert table.columnWidth(first) == table.columnWidth(first + 1) > 0
+            # 拖动其中一列的边界，另一列跟着同宽（两边都试）
+            table.setColumnWidth(first, 120)
+            assert table.columnWidth(first) == table.columnWidth(first + 1) == 120
+            table.setColumnWidth(first + 1, 70)
+            assert table.columnWidth(first) == table.columnWidth(first + 1) == 70
+    finally:
+        enclosure.close()
+        width.close()
+        precipitation.close()
+
+
+def test_enclosure_range_cell_edits_next_row_depth(qapp, project) -> None:
+    """围护做法表：改第 r 行范围 = 改第 r+1 行埋深（末行 +∞ 只读）。"""
+    from PySide6.QtCore import Qt
+
+    from app.views.dialogs.enclosure_edit_dialog import EnclosureEditDialog
+
+    dialog = EnclosureEditDialog(project_io.enclosures()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        # 默认只有一种做法（范围恒 +∞）；加一种才有可编辑的范围格
+        dialog._insert_work()
+        qapp.processEvents()
+        table = dialog._work_table
+        assert table.rowCount() == 2
+        assert table.item(0, 1).text() == table.item(1, 0).text()  # 范围 = 下一行埋深
+        assert table.item(0, 1).flags() & Qt.ItemFlag.ItemIsEditable
+        assert not table.item(1, 1).flags() & Qt.ItemFlag.ItemIsEditable  # 末行 +∞
+        # 改第一行的范围 → 第二行埋深联动，第一行范围随之显示新值
+        table.item(0, 1).setText("7.5")
+        assert table.item(1, 0).text() == "7.5"
+        assert table.item(0, 1).text() == "7.5"
+        # 填的不是数字：按模型重填（等于撤销）
+        table.item(0, 1).setText("abc")
+        assert table.item(0, 1).text() == "7.5"
+        assert table.item(1, 0).text() == "7.5"
+    finally:
+        dialog.reject()
+
+
+def test_width_dialog_range_cell_edits_next_row_dn(qapp, project) -> None:
+    """管径档表：改第 r 行范围 = 改第 r+1 行管径；末行 +∞ 只读。"""
+    from PySide6.QtCore import Qt
+
+    from app.core.models.models import WIDTH_KIND_WORK
+    from app.views.dialogs.principle_dialogs import WidthEditDialog
+
+    dialog = WidthEditDialog(project_io.width_principles()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        table = dialog._tables[WIDTH_KIND_WORK][0][0]
+        assert table.item(0, dialog._COL_RANGE).text() == "600"
+        assert table.item(0, dialog._COL_RANGE).flags() & Qt.ItemFlag.ItemIsEditable
+        last = table.rowCount() - 1
+        assert table.item(last, dialog._COL_RANGE).text() == "+∞"
+        assert not table.item(last, dialog._COL_RANGE).flags() & Qt.ItemFlag.ItemIsEditable
+        # 改第 0 档的范围 → 第 1 档管径变成 700，第 0 档范围显示 700
+        table.item(0, dialog._COL_RANGE).setText("700")
+        assert table.item(1, dialog._COL_DN).text() == "700"
+        assert table.item(0, dialog._COL_RANGE).text() == "700"
+        # 下一档自己的范围（= 再下一档管径）不受影响
+        assert table.item(1, dialog._COL_RANGE).text() == "1100"
+        # 改第 1 档的范围 → 第 2 档管径联动
+        table.item(1, dialog._COL_RANGE).setText("1500")
+        assert table.item(2, dialog._COL_DN).text() == "1500"
+        assert table.item(1, dialog._COL_RANGE).text() == "1500"
+        # 填的不是数字：按管径重算（等于撤销）
+        table.item(0, dialog._COL_RANGE).setText("abc")
+        assert table.item(0, dialog._COL_RANGE).text() == "700"
+    finally:
+        dialog.reject()
+
+
+def test_precipitation_range_cell_edits_next_enabled_row(qapp, project) -> None:
+    """井型表：改第 r 行范围 = 改下一已选用行的埋深；+∞ 与未选用行的 - 只读。"""
+    from PySide6.QtCore import Qt
+
+    from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
+
+    dialog = PrecipitationEditDialog(project_io.precipitations()[0].id)
+    try:
+        dialog.show()
+        qapp.processEvents()
+        table = dialog._table
+        assert table.item(0, 3).text() == "3.5"  # 范围 = 下一已选用行（轻型井点）埋深
+        assert table.item(0, 3).flags() & Qt.ItemFlag.ItemIsEditable
+        last = table.rowCount() - 1
+        assert table.item(last, 3).text() == "+∞"
+        assert not table.item(last, 3).flags() & Qt.ItemFlag.ItemIsEditable
+        # 改湿土排水的范围 → 轻型井点的埋深联动
+        table.item(0, 3).setText("4")
+        assert table.item(1, 2).text() == "4"
+        assert table.item(0, 3).text() == "4"
+        # 取消轻型井点：范围改看下一个已选用行（喷射井点），未选用行只读
+        table.item(1, 1).setCheckState(Qt.CheckState.Unchecked)
+        assert table.item(0, 3).text() == "6"
+        assert table.item(1, 3).text() == "-"
+        assert not table.item(1, 3).flags() & Qt.ItemFlag.ItemIsEditable
+        assert not table.item(1, 2).flags() & Qt.ItemFlag.ItemIsEditable
+    finally:
+        dialog.reject()
+
+
 def test_width_dialog_dn_add_inserts_below_selected_cell(qapp, project) -> None:
     """管径档表「+」：有选中单元格时插到该行下方，管径取上下两行起点的
     平均值（范围列随下一行管径重算），宽度默认沿用上一行；末行选中时没有

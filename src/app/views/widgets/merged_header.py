@@ -13,7 +13,9 @@ Qt 的 QHeaderView 不支持列头合并（``QTableView.setSpan`` 只作用于�
 规则给出，与 ``QHeaderView::section`` 完全一致，合并格与左右相邻的列头之间
 看不出接缝。
 
-数据区仍是原来的两列（各自可编辑、可拖动列宽）：合并只发生在表头。
+数据区仍是原来的两列（各自可编辑）：合并只发生在表头。两列是同一个区间的两个
+端点，所以宽度取齐（:meth:`MergedHeaderCell.equalize_widths`，之后拖任一列的
+边界另一列跟着同宽），像一格一样对称。
 
 列宽拖动、横向滚动、表头改高、列显隐都会重新摆放；表格重建表头
 （``setHorizontalHeaderLabels``）不影响本控件（按列号定位，与表头文字无关）。
@@ -42,7 +44,7 @@ def merged_range_text(first_text: str) -> str:
 
 
 class MergedHeaderCell(QObject):
-    """横跨 ``span`` 列的表头格（盖住分节文字与分节之间的竖线）。
+    """横跨 ``span`` 列的表头格（盖住分节文字与分节之间的竖线），两列等宽。
 
     本对象由表格持有（QObject 父对象是表格），合并格控件挂在表头上，表格
     销毁时一起销毁；调用方一般存到自己的属性上（测试 / 调试要读文字与几何）。
@@ -64,6 +66,8 @@ class MergedHeaderCell(QObject):
         self._viewport = self._header.viewport()
         self._first = first
         self._span = max(1, span)
+        #: 正在程序里统一两列宽度（避免 sectionResized 里的等宽联动重入）
+        self._resizing = False
         if text is None:
             text = merged_range_text(self._header_text(first))
         self.label = QLabel(self._header)
@@ -78,9 +82,10 @@ class MergedHeaderCell(QObject):
         # 表头自己收鼠标事件（列宽拖动的边界照旧可用），合并格只是“画”在上面
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         header = self._header
-        header.sectionResized.connect(self.place)
         # 单列宽度变化只发 sectionResized，不重发 geometriesChanged（同
-        # RowButtonColumn 的注释）；两者都跟，横向滚动再跟一次
+        # RowButtonColumn 的注释）；两者都跟，横向滚动再跟一次。宽度变化还要
+        # 让两列保持等宽（见 _on_section_resized）
+        header.sectionResized.connect(self._on_section_resized)
         header.geometriesChanged.connect(self.place)
         header.sectionMoved.connect(self.place)
         table.horizontalScrollBar().valueChanged.connect(self.place)
@@ -89,6 +94,49 @@ class MergedHeaderCell(QObject):
         # 信号、只让表头重画，借 viewport 的重绘补一次摆放
         header.installEventFilter(self)
         self._viewport.installEventFilter(self)
+        self.place()
+
+    # ------------------------------------------------------------------ 宽度
+    def _on_section_resized(self, logical: int, _old: int, new: int) -> None:
+        """两列始终等宽：拖动其中一列的边界，另一列跟着变成同宽。"""
+        if not self._resizing and self._first <= logical < self._first + self._span:
+            self._resizing = True
+            try:
+                for column in range(self._first, self._first + self._span):
+                    if self._header.sectionSize(column) != new:
+                        self._table.setColumnWidth(column, new)
+            finally:
+                self._resizing = False
+        self.place()
+
+    def equalize_widths(self) -> None:
+        """把合并的两列调成等宽（区间两个端点看着一样宽）。
+
+        每列各按「内容宽度（``sizeHintForColumn``：单元格文字 + QSS 内边距）与
+        表头文字宽度（``sectionSizeHint``）的较大者」算，两列再取齐；另外保证
+        合并格放得下自己的表头文字（文字横跨两列，两列加起来不够宽会被裁掉）。
+        不读当前列宽：等宽联动可能已经把两列都改成了较窄那一列的宽度。
+        调用方按内容定完列宽后调一次即可；之后拖动任一列的边界，另一列仍跟着
+        同宽（见 :meth:`_on_section_resized`）。
+        """
+        header = self._header
+        columns = range(self._first, self._first + self._span)
+        # 合并格左右内边距各 10px（见 QSS）+ 8px 余量，均摊到各列
+        self.label.ensurePolished()
+        text_width = self.label.fontMetrics().horizontalAdvance(self.label.text()) + 28
+        needed = -(-text_width // self._span)  # 向上取整
+        width = max(
+            max(self._table.sizeHintForColumn(column) for column in columns),
+            max(header.sectionSizeHint(column) for column in columns),
+            needed,
+        )
+        self._resizing = True
+        try:
+            for column in columns:
+                if header.sectionSize(column) != width:
+                    self._table.setColumnWidth(column, width)
+        finally:
+            self._resizing = False
         self.place()
 
     # ------------------------------------------------------------------ 摆放

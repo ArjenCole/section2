@@ -1042,7 +1042,8 @@ class WidthEditDialog(FramelessDialog):
     宽度表按管径分档（1.0 口径）：「开槽埋管」圆角线框内是分段控件 + 口径
     说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径范围 /
     宽度，其中「管径 mm」与「范围」两列表头合并成一格「管径范围 mm」，
-    见 MergedHeaderCell；首行管径恒 0 只读、范围列自下一行管径推算、末行 +∞，
+    见 MergedHeaderCell；首行管径恒 0 只读、范围列 = 下一行管径、末行 +∞
+    只读，范围列可编辑（改范围即改下一行的管径，两格联动），
     行尾「-」删行；「+」有选中单元格时插到该行下方、管径取上下两行起点的平均值、
     宽度沿用上一行，无选中时追加到表尾），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
     相邻档合并，如刚性接口默认 4 档）。包封埋管 / 箱涵-管廊**不分档、
@@ -1319,7 +1320,11 @@ class WidthEditDialog(FramelessDialog):
                 buttons.set_row_undeletable(index)
 
     def _refresh_ranges(self, table: _DepthTable) -> None:
-        """围护做法表同款“范围”列：下一行管径，末行 +∞；首行管径恒 0 只读。"""
+        """围护做法表同款“范围”列：下一行管径，末行 +∞；首行管径恒 0 只读。
+
+        范围列除末行「+∞」外都可编辑——它就是下一行的管径，改哪一格另一格
+        都跟着变（见 :meth:`_on_depth_cell_changed`）。
+        """
         for row in range(table.rowCount()):
             dn_item = table.item(row, self._COL_DN)
             if dn_item is None:
@@ -1339,14 +1344,46 @@ class WidthEditDialog(FramelessDialog):
             if range_item is None:
                 range_item = QTableWidgetItem()
                 table.setItem(row, self._COL_RANGE, range_item)
-            range_item.setText("+∞" if next_dn is None else f"{next_dn:g}")
-            range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            if next_dn is None:
+                # 末行范围恒 +∞（没有下一档），只读
+                range_item.setText("+∞")
+                range_item.setFlags(range_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                range_item.setToolTip("")
+            else:
+                range_item.setText(f"{next_dn:g}")
+                range_item.setFlags(range_item.flags() | Qt.ItemFlag.ItemIsEditable)
+                range_item.setToolTip("双击编辑：等于下一行的管径")
 
     def _on_depth_cell_changed(self, table: _DepthTable, row: int, column: int) -> None:
-        if self._loading or self._refreshing or column != self._COL_DN:
+        if self._loading or self._refreshing:
+            return
+        if column == self._COL_RANGE:
+            self._apply_range_edit(table, row)
+            return
+        if column != self._COL_DN:
             return
         self._refreshing = True
         try:
+            self._refresh_ranges(table)
+        finally:
+            self._refreshing = False
+
+    def _apply_range_edit(self, table: _DepthTable, row: int) -> None:
+        """范围列编辑 = 改**下一行**的管径（「范围」就是下一行的起点）。
+
+        末行「+∞」只读、进不到这里；填的不是数字时按模型重算（等于撤销）。
+        """
+        next_item = table.item(row + 1, self._COL_DN) if row + 1 < table.rowCount() else None
+        item = table.item(row, self._COL_RANGE)
+        self._refreshing = True
+        try:
+            if item is not None and next_item is not None:
+                try:
+                    value = float(item.text())
+                except ValueError:
+                    pass  # 非法输入：下面的 _refresh_ranges 按管径重算，等于撤销
+                else:
+                    next_item.setText(f"{value:g}")
             self._refresh_ranges(table)
         finally:
             self._refreshing = False
@@ -1407,6 +1444,8 @@ class WidthEditDialog(FramelessDialog):
         # 首次装填按内容定初始列宽（Interactive 不会随内容自动重算），
         # 之后用户可拖动调整、宽度不再被覆盖
         table.resizeColumnsToContents()
+        # 管径 / 范围是同一段区间的两个端点：合并表头下取等宽
+        self._dn_headers[table].equalize_widths()
         table.fit_cell_widgets()
 
     def _set_mode(self, index: int) -> None:
@@ -1527,7 +1566,8 @@ class PrecipitationEditDialog(FramelessDialog):
     字段改用“侧数”表达；「埋深」与「范围」两列表头合并成一格，见
     MergedHeaderCell），行序同 1.0（湿土排水 → 深井）；未选用行埋深、
     范围显示“-”且只读，已选用行的范围自最深已选用行向浅处推算
-    （+∞ → 下一已选用行埋深，旧版 FlashFm）；下方实时给出挖填方 + 降水描述
+    （+∞ → 下一已选用行埋深，旧版 FlashFm），范围列可编辑——改范围即改下一
+    已选用行的埋深（两格联动，+∞ 只读）；下方实时给出挖填方 + 降水描述
     （一段正常文字，随窗体宽度自动换行，见 :func:`precipitation_text`），
     井型表编辑与挖填类型面板调整选项都即时刷新（_describe_change /
     _excavation_changed，挖填类型用面板当前值预览，确认才落库）；
@@ -1778,6 +1818,8 @@ class PrecipitationEditDialog(FramelessDialog):
         self._table.resizeColumnsToContents()
         if self._table.columnWidth(self._COL_NAME) < 110:
             self._table.setColumnWidth(self._COL_NAME, 110)
+        # 埋深 / 范围是同一段区间的两个端点：合并表头下取等宽
+        self._depth_range_header.equalize_widths()
         self._update_cover_h_visible()  # 装填期间跳过信号，这里补一次可见性
         self._describe_change()
 
@@ -1786,6 +1828,8 @@ class PrecipitationEditDialog(FramelessDialog):
 
         已选用行：范围 = 下一已选用行（更深处）的埋深，最深已选用行为“+∞”；
         未选用行：埋深、范围显示“-”且只读，勾选时埋深“-”复位为“0”。
+        范围列除“+∞”与“-”外都可编辑——它就是下一已选用行的埋深，改哪一格
+        另一格都跟着变（见 :meth:`_apply_range_edit`）。
         """
         if self._loading:
             return
@@ -1800,6 +1844,17 @@ class PrecipitationEditDialog(FramelessDialog):
                 if enabled:
                     if range_item is not None:
                         range_item.setText(current)
+                        if current == "+∞":
+                            # 最深已选用行的范围恒 +∞（没有更深的行），只读
+                            range_item.setFlags(
+                                range_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                            )
+                            range_item.setToolTip("")
+                        else:
+                            range_item.setFlags(
+                                range_item.flags() | Qt.ItemFlag.ItemIsEditable
+                            )
+                            range_item.setToolTip("双击编辑：等于下一已选用行的埋深")
                     if depth_item is not None:
                         depth_item.setFlags(depth_item.flags() | Qt.ItemFlag.ItemIsEditable)
                         if depth_item.text().strip() in ("", "-"):
@@ -1811,10 +1866,39 @@ class PrecipitationEditDialog(FramelessDialog):
                         depth_item.setText("-")
                     if range_item is not None:
                         range_item.setText("-")
+                        range_item.setFlags(
+                            range_item.flags() & ~Qt.ItemFlag.ItemIsEditable
+                        )
+                        range_item.setToolTip("")
         finally:
             self._loading = False
 
-    def _describe_change(self, *_args) -> None:
+    def _apply_range_edit(self, row: int) -> None:
+        """范围列编辑 = 改**下一已选用行**的埋深（范围就是那一行的起点）。
+
+        只认数字；填的不是数字时按埋深重算（等于撤销）。「+∞」与未选用行的
+        「-」都只读，进不到这里。
+        """
+        item = self._table.item(row, self._COL_RANGE)
+        if item is None:
+            return
+        try:
+            value = float(item.text())
+        except ValueError:
+            return  # 非法输入：调用方的 _refresh_range 会按埋深重算，等于撤销
+        for below in range(row + 1, self._table.rowCount()):
+            check = self._table.item(below, self._COL_ENABLED)
+            if check is None or check.checkState() != Qt.CheckState.Checked:
+                continue
+            depth_item = self._table.item(below, self._COL_DEPTH)
+            if depth_item is not None:
+                depth_item.setText(f"{value:g}")
+            return
+
+    def _describe_change(self, item: QTableWidgetItem | None = None) -> None:
+        if item is not None and item.column() == self._COL_RANGE and not self._loading:
+            # 改范围 = 改下一已选用行的埋深（会再触发一次本槽，列是埋深）
+            self._apply_range_edit(item.row())
         self._refresh_range()
         self._apply_rows()
         self._update_describe()
