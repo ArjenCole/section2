@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDoubleValidator
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -111,6 +111,8 @@ _WIDTH_DN_CATEGORIES = (
     "金属类管道",
     "化学建材管道",
 )
+#: 管径档表行尾按钮列压到最窄时的宽度：四张表并排时靠它把「+ / -」留在可视区内
+_DN_BUTTON_MIN_WIDTH = 34
 #: 断面由构件自身决定、不分档的宽度类别（不进表，原则单值字段 + 常驻文本框）
 _WIDTH_SINGLE_CATEGORIES = ("包封埋管", "箱涵-管廊")
 
@@ -1050,8 +1052,9 @@ class WidthEditDialog(FramelessDialog):
     宽度表按管径分档（1.0 口径）：「开槽埋管」圆角线框内是分段控件 + 口径
     说明 + 四类管道各一张的管径档表（从左到右，围护做法表同款表达：管径范围 /
     宽度，其中「管径 mm」与「范围」两列表头合并成一格「管径范围 mm」，
-    见 MergedHeaderCell；首行管径恒 0 只读、范围列 = 下一行管径、末行 +∞
-    只读，范围列可编辑（改范围即改下一行的管径，两格联动），
+    见 MergedHeaderCell；四张表并排，列宽按可视区自动收窄到一屏放得下，
+    默认不出横向滚动条，见 _fit_dn_columns；首行管径恒 0 只读、范围列 =
+    下一行管径、末行 +∞ 只读，范围列可编辑（改范围即改下一行的管径，两格联动），
     行尾「-」删行；「+」有选中单元格时插到该行下方、管径取上下两行起点的平均值、
     宽度沿用上一行，无选中时追加到表尾），新建原则即按 GB 50268 数值按管径范围压缩预填（宽度相同的
     相邻档合并，如刚性接口默认 4 档）。包封埋管 / 箱涵-管廊**不分档、
@@ -1094,6 +1097,11 @@ class WidthEditDialog(FramelessDialog):
         self._row_buttons: dict[_DepthTable, RowButtonColumn] = {}
         #: 管径档表 -> 「管径范围 mm」合并表头格
         self._dn_headers: dict[_DepthTable, MergedHeaderCell] = {}
+        #: 管径档表的 viewport -> 表（可视区一变就按新宽度重压列宽）
+        self._fit_viewports: dict[QWidget, _DepthTable] = {}
+        #: 管径档表 -> 上次压列宽时的可视区宽度（只按“宽度变了”重压，
+        #: 滚动条出现 / 消失只改高度，不算）
+        self._fit_widths: dict[_DepthTable, int] = {}
         #: 包封埋管 / 箱涵-管廊工作面宽（单值，堆叠页之外常驻）
         self._encased_edit: QLineEdit | None = None
         self._box_gallery_edit: QLineEdit | None = None
@@ -1219,6 +1227,10 @@ class WidthEditDialog(FramelessDialog):
             buttons.delete_clicked.connect(lambda row, t=table: self._delete_depth_row(t, row))
             buttons.attach()
             self._row_buttons[table] = buttons
+            # 可视区一变（窗体显示 / 切口径页 / 缩放）就按新宽度重压列宽：
+            # 隐藏页的控件拿不到最终几何，只有等它真的被摆好才知道多宽
+            self._fit_viewports[table.viewport()] = table
+            table.viewport().installEventFilter(self)
             host_layout.addWidget(table, 1)
             tables_row.addWidget(host, 1)
             self._tables[kind].append((table, category))
@@ -1514,7 +1526,83 @@ class WidthEditDialog(FramelessDialog):
         table.resizeColumnsToContents()
         # 管径 / 范围是同一段区间的两个端点：合并表头下取等宽
         self._dn_headers[table].equalize_widths()
+        # 再按可视区收窄前三列（按钮列左移、默认不出横向滚动条）
+        self._fit_dn_table(table)
         table.fit_cell_widgets()
+
+    def _fit_dn_columns(self) -> None:
+        """四张管径档表一起按可视区收窄：按钮列左移、默认不出横向滚动条。"""
+        for tables in self._tables.values():
+            for table, _category in tables:
+                self._fit_dn_table(table)
+
+    def _fit_dn_table(self, table: _DepthTable) -> None:
+        """把一张管径档表压到可视区放得下：前三列按内容定，按钮列左移。
+
+        管径 / 范围等宽（合并表头），宽度列按表头文字；三列之和加按钮列超过
+        可视区时，先把按钮列收窄到 ``_DN_BUTTON_MIN_WIDTH``（行尾「-」与表头
+        「+」都还放得下），实在放不下才让表格出横向滚动条（宁可滚动也不把
+        文字压没，全项目“表格不随父控件拉伸”的约定）。
+        """
+        header = table.horizontalHeader()
+        cell = self._dn_headers.get(table)
+        buttons = self._row_buttons.get(table)
+        if cell is None or buttons is None or buttons.column < 0:
+            return
+        # 量文字前先刷上全局 QSS 字体：隐藏页 / 刚构造的控件还没 polish 时，
+        # 量出来是默认 9pt 的窄字宽，会把列压得比实际需要更窄
+        table.ensurePolished()
+        header.ensurePolished()
+        cell.label.ensurePolished()
+        viewport = table.viewport().width()
+        if viewport <= 0:
+            return  # 还没布局（构造期），等窗体显示后再定
+        # 管径 / 范围等宽：两列都要放得下各自的值，合起来还要放得下合并表头
+        pair = max(
+            table.sizeHintForColumn(self._COL_DN),
+            table.sizeHintForColumn(self._COL_RANGE),
+            -(-cell.required_width() // 2),
+        )
+        width_col = max(
+            table.sizeHintForColumn(self._COL_WIDTH),
+            self._header_need(table, self._COL_WIDTH),
+        )
+        button = buttons.column_width
+        if pair * 2 + width_col + button > viewport:
+            button = max(_DN_BUTTON_MIN_WIDTH, viewport - pair * 2 - width_col - 1)
+        table.setColumnWidth(self._COL_DN, pair)
+        table.setColumnWidth(self._COL_RANGE, pair)  # 等宽（合并表头，拖其一另一列跟）
+        table.setColumnWidth(self._COL_WIDTH, width_col)
+        table.setColumnWidth(buttons.column, button)
+        self._fit_widths[table] = viewport
+
+    @staticmethod
+    def _header_need(table: _DepthTable, column: int) -> int:
+        """该列表头文字放得下的宽度：文字 + 列头左右内边距 + 1px 分隔线。
+
+        不用 ``sectionSizeHint``：它还含 delegate 的焦点框边距，比实际渲染所
+        需宽 4~5px，按它算「宽度 mm」会白占宽度。
+        """
+        item = table.horizontalHeaderItem(column)
+        if item is None:
+            return table.horizontalHeader().sectionSizeHint(column)
+        metrics = table.horizontalHeader().fontMetrics()
+        return metrics.horizontalAdvance(item.text()) + 21  # QSS padding 左右各 10px
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().showEvent(event)
+        # 布局落地后再量可视区定列宽（showEvent 时子控件几何还没定）
+        QTimer.singleShot(0, self, self._fit_dn_columns)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt 命名
+        table = self._fit_viewports.get(watched)
+        if table is not None and event.type() == QEvent.Type.Resize:
+            # 表格拿到真实可视区宽（首次布局 / 切口径页 / 窗体缩放）就当场重压
+            # 列宽：赶在首次绘制之前压好，不会先闪一下横向滚动条。只认宽度变化
+            # ——滚动条出现 / 消失只改高度，用户拖宽的列不该被立刻压回去
+            if self._fit_widths.get(table) != table.viewport().width():
+                self._fit_dn_table(table)
+        return super().eventFilter(watched, event)
 
     def _set_mode(self, index: int) -> None:
         """切换计算方式：分段按钮、堆叠页、口径说明同步（只改界面，不写会话）。"""
@@ -1527,6 +1615,8 @@ class WidthEditDialog(FramelessDialog):
         _title, _kind, desc, tip = self._MODES[index]
         self._mode_hint.setText(desc)
         self._mode_hint.setToolTip(tip)
+        # 切到另一页后该页的四张表才拿到真实可视区宽：再压一次列宽
+        QTimer.singleShot(0, self, self._fit_dn_columns)
 
     def _mode_kind(self) -> str:
         """当前计算方式对应的宽度表 kind。"""

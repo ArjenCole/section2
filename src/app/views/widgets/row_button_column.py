@@ -62,6 +62,11 @@ class RowButtonColumn(QObject):
         """按钮列的列号（attach 前为 -1）。"""
         return self._col
 
+    @property
+    def column_width(self) -> int:
+        """按钮列的常规宽度（表格按可视区压列宽时可据此收窄 / 复原）。"""
+        return self._width
+
     def attach(self) -> None:
         """按钮列 = 当前最后一列：钉成固定宽度，其余列宽不动。"""
         header = self._table.horizontalHeader()

@@ -157,10 +157,7 @@ class MergedHeaderCell(QObject):
         """
         header = self._header
         columns = range(self._first, self._first + self._span)
-        # 合并格左右内边距各 10px（见 QSS）+ 8px 余量，均摊到各列
-        self.label.ensurePolished()
-        text_width = self.label.fontMetrics().horizontalAdvance(self.label.text()) + 28
-        needed = -(-text_width // self._span)  # 向上取整
+        needed = -(-self.required_width() // self._span)  # 向上取整
         width = max(
             max(self._table.sizeHintForColumn(column) for column in columns),
             max(header.sectionSizeHint(column) for column in columns),
@@ -174,6 +171,16 @@ class MergedHeaderCell(QObject):
         finally:
             self._resizing = False
         self.place()
+
+    def required_width(self) -> int:
+        """合并格放得下自己的表头文字所需的**总**宽度（两列之和）。
+
+        表格要按可视区压列宽时，两列之和不能低于这个数（合并格横跨两列，
+        文字放不下就会被裁）。
+        """
+        # 左右内边距各 10px（见 QSS）+ 8px 余量
+        self.label.ensurePolished()
+        return self.label.fontMetrics().horizontalAdvance(self.label.text()) + 28
 
     # ------------------------------------------------------------------ 摆放
     def place(self, *_args) -> None:

@@ -1055,6 +1055,48 @@ def test_range_columns_equal_width(qapp, project) -> None:
         precipitation.close()
 
 
+def test_width_dialog_columns_fit_without_horizontal_scroll(qapp, project) -> None:
+    """四张管径档表并排：前三列按内容收窄、按钮列左移，默认不出横向滚动条，
+    且单元格的值、表头文字与「+」按钮都完整落在可视区内。"""
+    from app.core.models.models import WIDTH_KIND_GROOVE_B, WIDTH_KIND_WORK
+    from app.views.dialogs.principle_dialogs import WidthEditDialog
+
+    def check_page(kind: str) -> None:
+        for table, category in dialog._tables[kind]:
+            header = table.horizontalHeader()
+            widths = [table.columnWidth(c) for c in range(table.columnCount())]
+            # 默认不出横向滚动条：四列之和落在可视区内
+            assert not table.horizontalScrollBar().isVisible(), (category, widths)
+            assert sum(widths) <= table.viewport().width(), (category, widths)
+            # 前三列都比“按内容+表头”的旧宽度窄，按钮列左移
+            assert widths[0] == widths[1] < 90, (category, widths)
+            assert widths[2] < 90, (category, widths)
+            # 值 / 表头文字都还放得下（不被省略号裁掉）
+            assert widths[0] >= table.sizeHintForColumn(0), (category, widths)
+            assert widths[2] >= dialog._header_need(table, 2), (category, widths)
+            # 「+」按钮完整落在按钮列里
+            buttons = dialog._row_buttons[table]
+            column = buttons.column
+            left = header.sectionViewportPosition(column)
+            add = buttons.add_button.geometry()
+            assert buttons.add_button.isVisible()
+            assert left <= add.x() and add.x() + add.width() <= left + table.columnWidth(column)
+
+    dialog = WidthEditDialog(project_io.width_principles()[0].id)
+    try:
+        dialog.show()
+        for _ in range(2):
+            qapp.processEvents()
+        check_page(WIDTH_KIND_WORK)
+        # 切到沟槽宽度口径：那一页的四张表显示后也要重新压好
+        dialog._mode_group.button(1).click()
+        for _ in range(2):
+            qapp.processEvents()
+        check_page(WIDTH_KIND_GROOVE_B)
+    finally:
+        dialog.close()
+
+
 def test_enclosure_range_cell_edits_next_row_depth(qapp, project, monkeypatch) -> None:
     """围护做法表：改第 r 行范围 = 改第 r+1 行埋深（末行 +∞ 只读）；
     非数字 / 越界（会倒挂）时提示并还原。"""
