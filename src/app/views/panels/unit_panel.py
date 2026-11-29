@@ -98,8 +98,9 @@ _COL_NAME, _COL_CATEGORY, _COL_SPEC, _COL_DEPTH, _COL_UNIT, _COL_AMOUNT, _COL_PE
 _ELEMENT_HEADERS = ["名称", "类型", "规格", "埋深", "单位", "数量", "沟槽围护原则", "地基处理原则", "挖填降水原则", "工作面宽原则", "来源"]
 #: 复刻旧版 dGVmain 列结构（类型 / 来源列只读；规格 / 单位列仅附属构筑物可改）
 #: 围护/地基原则两列等宽（下拉框完整显示 6 个字）；
-#: 规格列两倍宽；埋深=数量列宽；类型/单位列容得下表头两字；埋深/单位/数量居中
-_ELEMENT_WIDTHS = [130, 48, 280, 70, 48, 70, 130, 130, 130, 130, 80]
+#: 规格列两倍宽；埋深=数量列宽；类型/单位列容得下表头两字；埋深/单位/数量居中；
+#: 来源列 200px（旧版 mainColSource 同宽——外部表格整列粘贴进来时文字放得下）
+_ELEMENT_WIDTHS = [130, 48, 280, 70, 48, 70, 130, 130, 130, 130, 200]
 
 #: 详情面板「围护原则」tab（左右分设构件显示）：四行的行头
 _LR_ROWS = ("左侧围护", "右侧围护", "左侧支撑", "右侧支撑")
@@ -2417,9 +2418,15 @@ class UnitPanel(QWidget):
         menu.addAction("复制\tCtrl+C", self._copy_elements)
         menu.addAction("剪切\tCtrl+X", self._cut_elements)
         paste = menu.addAction("粘贴\tCtrl+V", self._paste_elements)
+        from PySide6.QtWidgets import QApplication
+
         from app.services import element_clipboard
 
-        paste.setEnabled(element_clipboard.has_payload())
+        # 构件快照优先（Ctrl+C 复制过构件）；否则外部表格文字也能贴
+        # （来源列识别建构件、埋深 / 数量列批量填充，见 _paste_text）
+        paste.setEnabled(
+            element_clipboard.has_payload() or bool(QApplication.clipboard().text())
+        )
         # 批量设置原则：仅多选（≥2 条）出现——单条构件直接改表格里的原则下拉框
         if len(self._selected_element_ids()) >= 2:
             menu.addSeparator()
@@ -2615,19 +2622,25 @@ class UnitPanel(QWidget):
         return None
 
     def _paste_elements(self) -> None:
-        """粘贴剪贴板快照（brackets 同款：内容来自系统剪贴板，可跨文件）。
+        """粘贴剪贴板内容：构件快照优先，其次外部表格文本（1.0 口径）。
 
+        剪贴板里有本程序的构件快照（Ctrl+C 复制 / 剪切过构件）→ 按快照粘贴。
         插入点跟随当前选中条目：
         1. 普通构件 → 插到该条目之后；
         2. 合槽父行 → 整组视为一条，插到该组之后（同层级）；
         3. 合槽成员 → 作为该组子构件插到所选成员之后（不追加到组尾）；
         4. 没有选中条目 → 追加到表单末尾。
         粘贴合槽组到合槽内被拒（合槽不允许嵌套）。
+        没有快照时按 1.0 ``Paste`` 的文本分支处理外部表格文字（见
+        :meth:`_paste_text`）。
         """
         from app.services import element_clipboard
 
         items = element_clipboard.read_items()
-        if not items or self._unit_id is None:
+        if not items:
+            self._paste_text()
+            return
+        if self._unit_id is None:
             return
         items = element_clipboard.remap_items(items)
         target_group, anchor = self._insertion_target()
@@ -2671,6 +2684,93 @@ class UnitPanel(QWidget):
                     count += 1
         if count:
             bus().status_message.emit(f"已粘贴 {count} 项。", 4000)
+
+    # ------------------------------------------------------------------ 外部表格文本粘贴（1.0 Paste(string) 口径）
+    def _paste_text(self) -> None:
+        """剪贴板是外部表格文字时的粘贴分派（1.0 ``FormUnit.Paste(string)``）。
+
+        * 当前格在「来源」列 → 整段文字按行识别（管材 / 管径 / 埋深 / 数量），
+          从当前行向下整行替换构件行，多出的行在表尾追加（1.0 ``SetmEx`` 口径）；
+        * 其他列 → 制表符分列、按行批量写入埋深 / 数量（1.0 普通粘贴只认
+          名称 / 埋深 / 数量列，2.0 按需求收窄为埋深 / 数量）；超出的文本行
+          丢弃（1.0 到表尾 break 的口径）。
+        """
+        from PySide6.QtWidgets import QApplication
+
+        text = QApplication.clipboard().text()
+        if not text or self._unit_id is None:
+            return
+        # Excel 写入剪贴板的行分隔是 CRLF，Qt 读出来归一化成 LF：统一按 \n 拆行
+        # （1.0 的 WinForms 拿到原始 CRLF 只拆 \r\n；行尾空行剥离 = 去掉末尾一个换行）
+        text = text.replace("\r\n", "\n")
+        if text.endswith("\n"):
+            text = text[:-1]
+        table = self._element_table
+        start_row = table.currentRow()
+        start_column = table.currentColumn()
+        if start_column == _COL_SOURCE:
+            from app.core.source_recognize import recognize_rows
+            from app.viewmodels.unit_vm import paste_source_rows
+
+            rows = recognize_rows(text)
+            count = paste_source_rows(self._unit_id, self._element_rows_from(start_row), rows)
+            if count:
+                bus().status_message.emit(f"已识别剪贴板并写入 {count} 行（来源列）。", 4000)
+            return
+        updates = self._grid_text_updates(text, start_row, start_column)
+        if updates:
+            from app.viewmodels.unit_vm import paste_cell_texts
+
+            count = paste_cell_texts(updates)
+            bus().status_message.emit(f"已从剪贴板粘贴 {count} 格（埋深 / 数量）。", 4000)
+        else:
+            bus().status_message.emit(
+                "剪贴板文本只能粘贴到「来源」列（识别建构件）或「埋深 / 数量」列。", 5000
+            )
+
+    def _element_rows_from(self, start_row: int) -> list[int]:
+        """当前行向下依次取到的构件行 id（含当前行）。
+
+        跳过合槽父行（不是构件）与隐藏行（收起的合槽成员不占粘贴行位——用户
+        按可见行复制，落到看不见的行上会错位）；没有选中行（start_row < 0）
+        返回空列表，识别行全部追加到表尾。
+        """
+        if start_row < 0:
+            return []
+        table = self._element_table
+        element_ids: list[int] = []
+        for row in range(start_row, table.rowCount()):
+            if table.isRowHidden(row):
+                continue
+            element_id = self._element_id_at(row)
+            if element_id is not None:
+                element_ids.append(element_id)
+        return element_ids
+
+    def _grid_text_updates(
+        self, text: str, start_row: int, start_column: int
+    ) -> list[tuple[int, str, str]]:
+        """普通文本粘贴拆格（1.0 普通粘贴分支）：制表符分列，只写埋深 / 数量。
+
+        文本行逐行落到当前行向下的构件行（跳过合槽父行与隐藏行，落点与
+        :meth:`_element_rows_from` 同口径）；每行的第 j 格写到
+        「当前列 + j」列上，列不在可写集合（埋深 / 数量）时丢弃该格。
+        ``text`` 已由 :meth:`_paste_text` 归一化成 \\n 分行。
+        """
+        if start_row < 0:
+            return []
+        targets = self._element_rows_from(start_row)
+        writable = {_COL_DEPTH: "depth", _COL_AMOUNT: "amount"}
+        updates: list[tuple[int, str, str]] = []
+        for line_index, line in enumerate(text.split("\n")):
+            if line_index >= len(targets):
+                break  # 1.0 同款：文本行数超出表尾即停，不追加
+            element_id = targets[line_index]
+            for cell_index, cell_text in enumerate(line.split("\t")):
+                field = writable.get(start_column + cell_index)
+                if field is not None:
+                    updates.append((element_id, field, cell_text))
+        return updates
 
     def _apply_to_selected(self, field: str, value: str) -> None:
         """把所选原则批量应用到多选构件（右键「选择…原则」菜单）。

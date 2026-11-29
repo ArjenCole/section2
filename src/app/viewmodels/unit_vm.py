@@ -26,6 +26,7 @@ from app.core.models.models import (
     CATEGORY_ENCASED,
     CATEGORY_GALLERY,
     CATEGORY_JACKING,
+    CATEGORY_NONE,
     CATEGORY_PULLING,
     CATEGORY_STRUCTURE,
     LR_PE_TEXT,
@@ -53,6 +54,7 @@ from app.core.param_naming import (
     split_param_key,
     supports_atlas_param,
 )
+from app.core.source_recognize import RecognizedRow
 from app.services import project_io
 
 _ELEMENT_FIELDS = {
@@ -1185,6 +1187,201 @@ def insert_empty_row(unit_id: int, before_element_id: int | None = None) -> Elem
         order_no=order_no,
         default_structure_rows=False,
     )
+
+
+# --------------------------------------------------------------------------- #
+# 剪贴板文本批量粘贴（1.0 FormUnit.Paste(string) 的写库端：识别算法在
+# core.source_recognize，这里负责按 2.0 的数据结构落库）
+# --------------------------------------------------------------------------- #
+def _recognized_pipes(element: Element, pipe: tuple[str, int, str] | None) -> None:
+    """把识别出的单管写回构件（1.0 整行替换口径：管材换新，oD/iD/t 交给图集）。
+
+    ``pipe`` 为 (材质, 管径 mm, 含量)；None 表示识别结果是空类别 / 构筑物，
+    构件不带管材（1.0 的 mcE0 / mcE7 mList 为空）。
+    """
+    from app.core.pipe_category import normalize_category
+
+    if pipe is not None:
+        mat, dn, content = pipe
+        if element.pipes:
+            pipe_row = element.pipes[0]
+            pipe_row.mat = str(mat)
+            pipe_row.dn = int(dn)
+            pipe_row.content = str(content)
+            pipe_row.cat = normalize_category("", mat=str(mat))
+            # 原管材的直径 / 壁厚全部作废：新材质从图集自动取（oD/iD/t 留空）
+            pipe_row.od = pipe_row.inner_d = pipe_row.t = None
+            pipe_row.direct = ""
+            for extra in element.pipes[1:]:
+                element.pipes.remove(extra)  # delete-orphan 级联删除
+        else:
+            element.pipes.append(
+                Pipe(
+                    mat=str(mat),
+                    cat=normalize_category("", mat=str(mat)),
+                    dn=int(dn),
+                    content=str(content),
+                )
+            )
+        return
+    for pipe_row in list(element.pipes):
+        element.pipes.remove(pipe_row)
+
+
+def _recognized_params_and_quantities(
+    element: Element, row: RecognizedRow, old_category: int
+) -> None:
+    """按识别类别重置构件参数与工程量行（1.0 整行替换 → 参数随类别重建）。
+
+    箱涵按识别结果整表重建参数（默认板厚 / 含钢量 + 净宽净高，或上一行箱涵
+    的延续值）再补图集参数行；构筑物按 mcE7 构造口径补默认参数与工程量行；
+    空类别清空全部参数与工程量（1.0 mcE0 不带任何行）；直埋 / 顶管 / 牵引管
+    只清工程量、按新类别增删图集参数行（原来是构筑物时名称 / 单位参数行一并
+    清掉，与 update_element 的类别切换口径一致）。
+    """
+    category_changed = old_category != row.category
+    if row.category == CATEGORY_BOX_CULVERT and row.box_params is not None:
+        for param in list(element.params):
+            element.params.remove(param)
+        params = row.box_params or _BOX_PARAM_DEFAULTS
+        for key, value in params.items():
+            element.params.append(
+                ElementParam(key=key, unit=DEFAULT_PARAM_UNITS.get(key, ""), value=str(value))
+            )
+        _append_atlas_rows(element)
+    elif row.category == CATEGORY_STRUCTURE:
+        for param in list(element.params):
+            element.params.remove(param)
+        for quantity in list(element.quantities):
+            element.quantities.remove(quantity)
+        for key, unit, value in _STRUCTURE_DEFAULT_PARAMS:
+            element.params.append(ElementParam(key=key, unit=unit, value=value))
+        element.quantities.append(_structure_default_quantity())
+    elif row.category == CATEGORY_NONE:
+        for param in list(element.params):
+            element.params.remove(param)
+        for quantity in list(element.quantities):
+            element.quantities.remove(quantity)
+    else:  # 直埋 / 顶管 / 牵引管
+        for quantity in list(element.quantities):
+            element.quantities.remove(quantity)
+        if category_changed and old_category == CATEGORY_STRUCTURE:
+            for param in list(element.params):
+                element.params.remove(param)
+        if category_changed or not element.params:
+            _reconcile_atlas_rows(element)
+
+
+def _recognized_match_atlas(element: Element) -> None:
+    """识别落库后的图集配套：直埋重选候选参数值，顶管 / 牵引管补 oD/iD/t。"""
+    if element.category == CATEGORY_BURIED:
+        from app.services.atlas_match import match_atlas_candidates
+
+        match_atlas_candidates(element, commit=False)
+    elif element.category in (CATEGORY_ENCASED, CATEGORY_JACKING, CATEGORY_PULLING):
+        _seed_atlas_defaults(element)
+
+
+def _clamp_member_amount(element: Element, amount: str) -> str:
+    """合槽子构件的数量钳制（update_element 同款）：恒取父节点 L_组。
+
+    父节点还没有 L_组 时以本次值补上并同步全部组员。返回构件实际应写的值。
+    """
+    if element.group_id is None:
+        return amount
+    group = orm.session().get(TrenchGroup, element.group_id)
+    if group is None:
+        return amount
+    if not group.amount:
+        group.amount = str(amount)
+        for member in group.members:
+            member.amount = group.amount
+    return _group_amount(group)
+
+
+def _apply_recognized_row(element: Element, row: RecognizedRow, *, is_new: bool) -> None:
+    """把一行识别结果写进构件（新追加的构件字段已在构造时带好）。"""
+    old_category = int(element.category or 0)
+    if not is_new:
+        element.category = row.category
+        element.depth = row.depth
+        element.amount = _clamp_member_amount(element, row.amount)
+        element.source = row.text
+    _recognized_pipes(element, row.pipe)
+    _recognized_params_and_quantities(element, row, old_category)
+    _recognized_match_atlas(element)
+
+
+def paste_source_rows(unit_id: int, element_ids: list[int], rows: list[RecognizedRow]) -> int:
+    """来源列文本粘贴：把 ``core.source_recognize.recognize_rows`` 的结果写回构件。
+
+    ``element_ids`` 是主表格当前行向下取到的构件行（面板负责跳过合槽父行与
+    隐藏行）：前 N 行整行改写——类别 / 管材 / 箱涵参数 / 埋深 / 数量 / 来源
+    按 1.0 识别结果重建，名称与四项原则引用保留（1.0 连名称一起替换，2.0
+    名称列是用户维护的数据，这里不抹掉）；不够的行在表尾追加新构件（1.0
+    ``SetmEx`` 越界追加的口径：名称为空、原则取库中第一条）。整批一次落盘
+    （撤销一步），返回写回的行数。
+    """
+    if not project_io.is_open() or not _unit_exists(unit_id) or not rows:
+        return 0
+    targets = [
+        element
+        for element in (_element(element_id) for element_id in element_ids)
+        if element is not None and element.unit_id == unit_id
+    ]
+    session = orm.session()
+    for index, row in enumerate(rows):
+        if index < len(targets):
+            _apply_recognized_row(targets[index], row, is_new=False)
+            continue
+        enclosure_names = project_io.enclosure_names()
+        element = Element(
+            unit_id=unit_id,
+            category=row.category,
+            name="",
+            depth=row.depth,
+            amount=row.amount,
+            pe_name=enclosure_names[0] if enclosure_names else "",
+            pf_name=(project_io.foundation_names() or [""])[0],
+            pp_name=(project_io.precipitation_names() or [""])[0],
+            pw_name=(project_io.width_names() or [""])[0],
+            source=row.text,
+            order_no=project_io.next_order_no(Element, unit_id=unit_id),
+        )
+        session.add(element)
+        session.flush()
+        _apply_recognized_row(element, row, is_new=True)
+    project_io.commit()
+    bus().unit_changed.emit(unit_id, None)
+    return len(rows)
+
+
+def paste_cell_texts(updates: list[tuple[int, str, str]]) -> int:
+    """主表格批量文本粘贴（1.0 普通粘贴分支）：把文本写入埋深 / 数量格。
+
+    ``updates`` 为 (构件 id, 字段名 "depth"/"amount", 文本原文) 列表——面板
+    负责把剪贴板的行列拆到对应构件；合槽子构件的数量钳制为父节点 L_组（见
+    :func:`_clamp_member_amount`，与 update_element 同口径）。整批一次落盘
+    （撤销一步），返回写入的格数。
+    """
+    if not project_io.is_open() or not updates:
+        return 0
+    changed: list[int] = []
+    for element_id, field_name, text in updates:
+        if field_name not in ("depth", "amount"):
+            continue
+        element = _element(element_id)
+        if element is None:
+            continue
+        value = text
+        if field_name == "amount":
+            value = _clamp_member_amount(element, str(text))
+        setattr(element, field_name, str(value))
+        changed.append(element.id)
+    if changed:
+        project_io.commit()
+        bus().unit_changed.emit(_element(changed[0]).unit_id, changed)
+    return len(changed)
 
 
 def _standalone_pe_fields(
