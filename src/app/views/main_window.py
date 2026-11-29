@@ -16,8 +16,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -645,6 +645,7 @@ class MainWindow(QMainWindow):
         "act_format_painter": "paintbrush",
         "act_theme": "moon",
         "act_ai_panel": "panel-right",
+        "act_manual": "book-open",
     }
 
     def _build_actions(self) -> None:
@@ -701,6 +702,8 @@ class MainWindow(QMainWindow):
         self._act_formula_display.toggled.connect(self._toggle_formula_display)
         self._act_ai_settings = self._action("AI 设置…", self._ai_settings)
         self._act_mcp = self._action("MCP 服务…", self._mcp_settings)
+        # 使用手册：打开随程序分发的 resources/manual/Section2使用手册.docx
+        self._act_manual = self._action("使用手册(&M)", self._open_manual)
         self._act_about = self._action("关于 Section", self._about)
 
         for attr, icon_name in self._ACTION_ICONS.items():
@@ -843,6 +846,7 @@ class MainWindow(QMainWindow):
         ai_menu.addAction(self._act_mcp)
 
         help_menu = menubar.addMenu("帮助(&H)")
+        help_menu.addAction(self._act_manual)
         help_menu.addAction(self._act_about)
 
     def _build_toolbar(self) -> None:
@@ -1538,6 +1542,24 @@ class MainWindow(QMainWindow):
 
     def _error(self, title: str, message: str) -> None:
         FramelessMessageBox.warning(self, title, message)
+
+    def _open_manual(self) -> None:
+        """打开随程序分发的使用手册（resources/manual/Section2使用手册.pdf）。
+
+        用系统默认的 PDF 阅读器打开（QDesktopServices 按文件关联选应用），
+        软件不内嵌文档查看器；手册缺失（如手工删改了安装目录）时提示而不是崩溃。
+        手册的 Word 源文件在仓库 docs/Section2使用手册.docx，改版后重新导出 PDF。
+        """
+        manual_path = resources_dir() / "manual" / "Section2使用手册.pdf"
+        if not manual_path.is_file():
+            FramelessMessageBox.warning(
+                self,
+                "使用手册",
+                f"未找到使用手册文件：\n{manual_path}\n\n"
+                "请重新安装软件，或向软件提供方索取手册文件。",
+            )
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(manual_path)))
 
     # ------------------------------------------------------------------ 退出
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 命名

@@ -132,6 +132,8 @@ py -3.12 -m venv .venv
 编辑菜单：撤销 `Ctrl+Z` / 重做 `Ctrl+Y`；「项目基本信息…」可修改项目名称 /
 项目编号 / 编制人（项目结构树根节点也可直接重命名，改名同步项目名称与窗口标题）。
 `Ctrl+Shift+T` 切换亮/暗主题。
+帮助菜单：使用手册（打开随程序分发的
+`app/resources/manual/Section2使用手册.pdf`，系统默认 PDF 阅读器查看）、关于。
 对话框里的标准按钮（确定/取消/保存/关闭）按平台原生规范排布：
 Windows 确定在左、取消在右；macOS 取消在左、确定在最右（见 `docs/button_standards.md`）。
 
@@ -238,6 +240,8 @@ PySide6 的 `Qt6Core.dll` 依赖系统 `icuuc.dll`；如果 PATH 里有 Anaconda
 ## 文档索引
 
 - 架构说明：`docs/architecture.md`
+- 使用手册 Word 源文件：`docs/Section2使用手册.docx`（改版后导出 PDF 覆盖
+  `src/app/resources/manual/Section2使用手册.pdf`，帮助菜单即打开该文件）
 - MCP 使用：`docs/mcp.md`；MCP 二期方案与实施记录：`docs/mcp_development_plan.md`
 - 通用按钮设计规范（可给其他项目参照）：`docs/button_design_guidelines.md`
 - 平台按钮规范（本项目实现）：`docs/button_standards.md`
