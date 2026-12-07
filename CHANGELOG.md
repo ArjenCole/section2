@@ -21,7 +21,7 @@
 `.stn` 文件头和 EXE 文件属性（1.0 的 C# 程序用 `System.Version` 解析文件头，
 不能带 `-alpha` 后缀）；数据体里的 `app_version` 记录带后缀的真实版本。
 
-## [Unreleased]
+## [2.0.0-alpha.5] - 2026-12-07
 
 ### 新增
 
