@@ -26,8 +26,9 @@
   会连着落盘两次），窗口内的提交合并为一步，Ctrl+Z 一次回到操作前。
 
 与 brackets2 的偏差：本工程提交即落盘（自动保存），是否写盘不由 is_dirty
-决定，保存点只供界面在窗口标题上提示"距上次显式保存有修改"（加 * 前缀，
-project_io 在显式保存 / 另存为后调 :func:`mark_saved`，见 :attr:`is_dirty`）。
+决定；保存点供界面在窗口标题上提示"距上次显式保存有修改"（加 * 前缀），
+以及关闭时用户选择「不保存」时把工程恢复回保存点（:meth:`UndoStack.saved_data`）。
+project_io 在显式保存 / 另存为后调 :func:`mark_saved`，见 :attr:`is_dirty`。
 快照序列化时会剔除 ``saved_at``——它是每次提交都变的
 meta，留着会让"内容未变"的判定永远不成立。
 
@@ -55,6 +56,7 @@ __all__ = [
     "record",
     "redo",
     "reset",
+    "saved_data",
     "set_listener",
     "set_ui_provider",
     "undo",
@@ -274,6 +276,18 @@ class UndoStack:
         """
         return self._last_focus
 
+    @property
+    def saved_data(self) -> dict | None:
+        """已保存点的工程数据（最近一次显式保存 / 打开工程时的内容）。
+
+        关闭时用户选择「不保存」要用它把工程文件与工作库恢复回保存点
+        （本工程提交即落盘，编辑内容通常已经在磁盘上，光丢弃挂起写出不够）。
+        临时工程 / 空栈没有保存点，返回 None。
+        """
+        if self._saved_text is None:
+            return None
+        return json.loads(self._saved_text)
+
     # ------------------------------------------------------------ 生命周期
     def clear(self) -> None:
         """清空栈（关闭工程）。"""
@@ -450,6 +464,11 @@ def is_dirty() -> bool:
 def mark_saved() -> None:
     """显式保存 / 另存为后记录已保存点（project_io 的保存路径调用）。"""
     _stack.mark_saved()
+
+
+def saved_data() -> dict | None:
+    """已保存点的工程数据（关闭时「不保存」恢复文件用）；无保存点返回 None。"""
+    return _stack.saved_data
 
 
 def reset(data: dict, *, saved: bool = True) -> None:

@@ -697,6 +697,26 @@ def _discard_pending_write() -> None:
     _write_pending = None
 
 
+def discard_unsaved_changes() -> bool:
+    """放弃距上次显式保存的修改：工程文件与工作库都恢复为保存点内容。
+
+    本工程提交即落盘（自动保存），编辑后的内容通常已经写进 `.stn2`；
+    关闭时用户选择「不保存」不能只丢弃防抖挂起，必须用保存点快照重写文件
+    并重建工作库，否则重新打开仍会看到被放弃的修改。撤销栈也回到保存点
+    （被放弃的修改不再可撤销）。返回是否发生了恢复；临时工程（没有保存点）
+    或未打开工程时返回 False。
+    """
+    ensure_main_thread("放弃未保存修改")
+    data = undo_stack.saved_data()
+    if data is None or not orm.is_open():
+        return False
+    # 与撤销 / 重做同一条恢复路径：重建工作库，并经防抖调度器重写文件。
+    restore_snapshot(data)
+    flush_pending_write()  # 立即写回保存点内容：失败要抛给调用方，不能悄悄关掉
+    undo_stack.reset(data)  # 保存点即当前内容：清星号，丢弃被放弃修改的撤销历史
+    return True
+
+
 def close_project() -> Path | None:
     """关闭工程：落盘 → 关会话（删除临时工作库）→ 释放锁；转译提示一并清空。
 

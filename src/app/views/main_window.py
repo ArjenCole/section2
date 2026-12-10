@@ -1180,31 +1180,70 @@ class MainWindow(QMainWindow):
         bus().project_opened.emit("")
         self._tree_panel.vm.load()
 
-    def _prompt_save_if_unsaved(self, verb: str = "切换") -> bool:
-        """当前工程尚未保存到文件时提示是否先保存（Quotor _prompt_save_current_if_dirty 同款）。
+    def _prompt_save_if_unsaved(self, verb: str = "切换", *, refresh: bool = True) -> bool:
+        """当前工程有未保存修改时提示保存（新建 / 打开 / 关闭工程 / 退出前）。
 
-        在新建/打开/关闭工程与退出前调用。返回是否可以继续：
-        - True：无需保存 / 已保存 / 用户选择不保存 → 继续
-        - False：用户取消 → 调用方应中止当前操作
+        “未保存”以窗口标题的 * 为准（撤销栈距已保存点有修改）：本工程提交即
+        落盘，编辑内容其实已经自动写进 `.stn2`，但界面上仍是“未保存”；直接
+        关掉会像强制保存，所以这里按标题星号询问。
+
+        返回是否可以继续：
+        - True：无未保存修改 / 已保存 / 用户选择不保存 → 继续
+        - False：用户取消（或保存失败）→ 调用方应中止当前操作
+
+        ``refresh=False`` 用于马上要关闭 / 替换工程的调用方：选择不保存时恢复
+        出的工作库马上就被关掉，不必再刷新树与表格（避免关闭过程中触发重载）。
         """
-        if not project_io.is_transient():
+        if not project_io.is_open() or not undo_stack.is_dirty():
             return True
         name = project_io.project_name() or "当前工程"
+        if project_io.is_transient():
+            message = f"“{name}”尚未保存到文件，是否在{verb}前保存？"
+        else:
+            message = f"“{name}”有未保存的修改，是否在{verb}前保存？"
         reply = FramelessMessageBox.question(
             self,
             f"确认{verb}",
-            f"“{name}”尚未保存到文件，是否在{verb}前保存？",
+            message,
             FramelessMessageBox.StandardButton.Save
             | FramelessMessageBox.StandardButton.Discard
             | FramelessMessageBox.StandardButton.Cancel,
             FramelessMessageBox.StandardButton.Save,
         )
         if reply == FramelessMessageBox.StandardButton.Save:
-            target = self._prompt_save_as_path("保存工程")
-            if target is None:
-                return False
-            return self._save_as_target(target, "保存失败")
-        return reply == FramelessMessageBox.StandardButton.Discard
+            return self._save_project()
+        if reply == FramelessMessageBox.StandardButton.Discard:
+            return self._discard_unsaved_changes(refresh=refresh)
+        return False
+
+    def _discard_unsaved_changes(self, *, refresh: bool = True) -> bool:
+        """放弃未保存修改：工程文件与工作库恢复为最近一次显式保存的内容。
+
+        工程提交即落盘，编辑内容通常已经在 `.stn2` 里；只丢弃挂起的写出不够，
+        project_io 会用保存点快照重写文件并重建工作库。返回是否允许继续。
+        """
+        state = self._capture_ui_state() if refresh else None
+        try:
+            changed = project_io.discard_unsaved_changes()
+        except (ProjectFileError, OSError) as error:
+            if not project_io.is_open():
+                bus().project_closed.emit()
+            self._error("放弃修改失败", str(error))
+            return False
+        if changed:
+            if refresh and state is not None:
+                self._refresh_after_discard(state)
+            self._set_status("已放弃未保存的修改", 3000)
+        return True
+
+    def _refresh_after_discard(self, state: dict) -> None:
+        """按恢复出的工作库刷新界面（撤销恢复同款：重建树后按位置恢复选中）。"""
+        self._unit_panel.mark_ids_stale()
+        self._tree_panel.vm.load()
+        bus().tree_structure_changed.emit()
+        self._tree_panel.select_by_path(state.get("tree"))
+        self._unit_panel.restore_ui_state(state.get("element"))
+        self._update_undo_actions()
 
     def _open_project(self) -> None:
         if not self._prompt_save_if_unsaved():
@@ -1217,7 +1256,13 @@ class MainWindow(QMainWindow):
             self._open_path(target)
 
     def _open_path(self, path: str) -> None:
-        if not self._prompt_save_if_unsaved():
+        # 重开当前工程不需要保存确认：open_project 会先把挂起的修改落盘再
+        # 读回，内容不会丢（启动参数带工程时也走这里，此时还没有已打开工程）
+        current = project_io.current_path()
+        reopening_same = (
+            current is not None and Path(path).resolve() == Path(current).resolve()
+        )
+        if not reopening_same and not self._prompt_save_if_unsaved():
             return
         if not Path(path).exists():
             self._error("打开工程失败", f"文件不存在：{path}")
@@ -1253,21 +1298,22 @@ class MainWindow(QMainWindow):
             title = project_io.last_migration_title() or "工程文件已升级"
             FramelessMessageBox.information(self, title, notice)
 
-    def _save_project(self) -> None:
+    def _save_project(self) -> bool:
+        """保存当前工程；返回是否成功（临时工程走另存为，取消选路径视为未保存）。"""
         if project_io.is_transient():
             # 首次保存：临时工程还没有文件，选好位置后转为正式工程
             target = self._prompt_save_as_path("保存工程")
             if target is None:
-                return
-            self._save_as_target(target, "保存失败")
-            return
+                return False
+            return self._save_as_target(target, "保存失败")
         try:
             path = project_io.save()
-        except ProjectIoError as error:
+        except (ProjectIoError, OSError) as error:
             self._error("保存失败", str(error))
-            return
+            return False
         if path is not None:
             bus().project_saved.emit(str(path))
+        return True
 
     def _save_project_as(self) -> None:
         target = self._prompt_save_as_path()
@@ -1290,7 +1336,7 @@ class MainWindow(QMainWindow):
         """把当前工程保存到 target 并广播刷新；成功返回 True。"""
         try:
             path = project_io.save_as(target)
-        except ProjectIoError as error:
+        except (ProjectIoError, OSError) as error:
             self._error(error_title, str(error))
             return False
         bus().project_saved.emit(str(path))
@@ -1308,7 +1354,8 @@ class MainWindow(QMainWindow):
     def _close_project(self) -> None:
         if not project_io.is_open():
             return
-        if not self._prompt_save_if_unsaved("关闭"):
+        # 关闭工程后工作库随即释放：放弃修改时不必再刷新界面
+        if not self._prompt_save_if_unsaved("关闭", refresh=False):
             return
         project_io.close_project()
         bus().project_closed.emit()
@@ -1662,9 +1709,10 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 退出
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
-        """退出前检查未保存的临时工程，然后停止 MCP、落盘并释放锁。"""
-        # 临时工程（尚未保存到文件）在退出前提示保存；用户取消则不关闭
-        if not self._prompt_save_if_unsaved("关闭"):
+        """退出前检查未保存修改，然后停止 MCP、落盘并释放锁。"""
+        # 有未保存修改（标题带 *）时先提示保存；用户取消则不关闭。
+        # 关闭后工作库随即释放：放弃修改时不必再刷新界面
+        if not self._prompt_save_if_unsaved("关闭", refresh=False):
             event.ignore()
             return
         McpServerController.instance().stop()

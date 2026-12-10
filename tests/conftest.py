@@ -72,6 +72,23 @@ def _closed_project():
     _dispose_top_level_widgets()
 
 
+@pytest.fixture(autouse=True)
+def _auto_dismiss_modal_questions(monkeypatch):
+    """未被用例显式打桩的确认框一律按「取消」返回，避免离屏测试被模态框卡死。
+
+    关闭主窗体时若工程有未保存修改（标题带 *）会弹保存确认；不少用例在
+    finally 里直接 ``window.close()``，真实模态框会把整个测试进程挂住。
+    需要验证对话框流程的用例（如 tests/test_close_confirm.py）自己
+    monkeypatch：它们晚于本夹具执行，优先命中。
+    """
+    from app.views.widgets import frameless_dialog as fd
+
+    def _cancel(*_args, **_kwargs):
+        return fd.FramelessMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(fd.FramelessMessageBox, "question", staticmethod(_cancel))
+
+
 #: 复位修饰键状态用的接收者（延迟创建；被 _dispose_top_level_widgets 回收后重建）
 _MODIFIER_PROBE = None
 
