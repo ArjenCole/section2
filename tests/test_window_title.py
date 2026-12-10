@@ -38,7 +38,7 @@ def test_undo_stack_saved_point_lifecycle(tmp_path, monkeypatch) -> None:
     # 粒度约 15ms，同一刻度内 delta 恰为 0.0，补 0 挡不住（0 <= 0 成立），
     # 两步会被并成一步、undo 落点变成基线——用负值让合并条件恒不成立
     monkeypatch.setattr(undo_stack, "_COALESCE_SECONDS", -1.0)
-    path = tmp_path / "保存点.stn"
+    path = tmp_path / "保存点.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨水工程"]))
     assert not undo_stack.is_dirty()  # 打开的工程内容来自磁盘，从无星号开始
 
@@ -63,7 +63,7 @@ def test_transient_project_is_dirty_until_save_as(tmp_path) -> None:
     project_io.new_project(NewProjectSpec())  # 无 path：临时工程
     assert undo_stack.is_dirty()
 
-    project_io.save_as(tmp_path / "另存.stn")
+    project_io.save_as(tmp_path / "另存.stn2")
     assert not undo_stack.is_dirty()  # 显式保存：已保存点建立
 
 
@@ -83,7 +83,7 @@ def test_window_title_shows_file_name(qapp, project) -> None:
     """开工程后标题只显示工程文件名，不拼应用名；未修改无星号。"""
     window = _open_window_with_project(qapp, project)
     try:
-        assert window.windowTitle() == "测试工程.stn"
+        assert window.windowTitle() == "测试工程.stn2"
     finally:
         window.close()
         qapp.processEvents()
@@ -93,16 +93,16 @@ def test_window_title_dirty_star_and_save_clears(qapp, project) -> None:
     """修改后标题加 *；显式保存后清掉（保存广播含 AI 保存工具同一路径）。"""
     window = _open_window_with_project(qapp, project)
     try:
-        assert window.windowTitle() == "测试工程.stn"
+        assert window.windowTitle() == "测试工程.stn2"
 
         project_io.update_basic_info(author="张三")  # commit → 撤销栈监听刷新标题
-        assert window.windowTitle() == "*测试工程.stn"
+        assert window.windowTitle() == "*测试工程.stn2"
 
         project_io.save()
         # 保存广播（界面保存 / AI 保存都会发）触发标题刷新，星号清掉
         bus().project_saved.emit(str(project))
         qapp.processEvents()
-        assert window.windowTitle() == "测试工程.stn"
+        assert window.windowTitle() == "测试工程.stn2"
     finally:
         window.close()
         qapp.processEvents()
@@ -118,10 +118,10 @@ def test_window_title_transient_project_uses_suggested_name(qapp) -> None:
     try:
         project_io.new_project(NewProjectSpec())  # 无 path：临时工程
         window = _open_window_with_project(qapp, "")
-        assert window.windowTitle() == "*新建项目.stn"
+        assert window.windowTitle() == "*新建项目.stn2"
 
         project_io.update_basic_info(author="张三")
-        assert window.windowTitle() == "*新建项目.stn"
+        assert window.windowTitle() == "*新建项目.stn2"
     finally:
         project_io.close_project()
         if window is not None:

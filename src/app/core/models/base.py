@@ -1,10 +1,10 @@
 """SQLAlchemy 基础：Base、引擎与会话生命周期、meta 表读写。
 
-工程文件 = `.stn`（1.0 风格 XML 头 + JSON 数据体，见 services/stn_format），
+工程文件 = `.stn2`（1.0 风格 XML 头 + JSON 数据体，见 services/stn_format），
 而 SQLAlchemy 工作库是**临时目录里的 SQLite 文件**：打开工程时由
 JSON 重建、关闭时删除，业务代码不接触它也不自己建连接，
 统一通过本模块拿会话；一次 `commit()` 就是一次落盘（自动保存），
-`.stn` 文件的写出由 services.project_io 负责。
+`.stn2` 文件的写出由 services.project_io 负责。
 
 会话只有一个、长驻、跑在界面线程上——桌面单用户场景下这样才能让
 “改完立刻 commit”的自动保存最简单可靠。界面启动时由
@@ -99,7 +99,7 @@ class ProjectFileError(RuntimeError):
 
 
 class NotAProjectFileError(ProjectFileError):
-    """不是有效的 .stn 工程文件（头/数据体无法解析）。"""
+    """不是有效的 .stn2 工程文件（头/数据体无法解析）。"""
 
 
 class SchemaTooNewError(ProjectFileError):
@@ -119,7 +119,7 @@ _session: Session | None = None
 def create_working_database() -> Path:
     """在系统临时目录新建工作库（SQLite）：建库 + 建表 + 写 meta 并绑定会话。
 
-    工作库是每次打开工程的临时载体，真正的工程文件（.stn）由
+    工作库是每次打开工程的临时载体，真正的工程文件（.stn2）由
     services.project_io / stn_format 负责。返回工作库路径。
     """
     ensure_main_thread("新建工程数据库")
@@ -162,7 +162,7 @@ def _make_engine(path: Path) -> Engine:
     def _on_connect(dbapi_connection, _record):  # pragma: no cover - 驱动回调
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")  # 让 ondelete=CASCADE 真正生效
-        # 工作库是本次运行的临时 SQLite（正式数据在 .stn 文件里）：用 WAL +
+        # 工作库是本次运行的临时 SQLite（正式数据在 .stn2 文件里）：用 WAL +
         # NORMAL 降低每次自动保存的 fsync 开销；正式文件仍按完整写入落盘。
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")

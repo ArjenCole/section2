@@ -74,7 +74,7 @@ def tool_create_project(arguments: dict) -> dict:
 def tool_open_project(arguments: dict) -> dict:
     path_text = str(arguments.get("path") or "").strip()
     if not path_text:
-        raise ToolError("请提供工程文件路径 path（.stn）。")
+        raise ToolError("请提供工程文件路径 path（.stn2；.stn 为 1.0 旧版文件）。")
     target = Path(path_text)
     current = project_io.current_path()
     if current is not None and target.resolve() == Path(current).resolve():
@@ -150,7 +150,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "create_project",
-            "新建工程（临时工程或指定 .stn 路径），自动创建标段/单位工程与四类默认原则。写操作。",
+            "新建工程（临时工程或指定 .stn2 路径），自动创建标段/单位工程与四类默认原则。写操作。",
             {
                 "type": "object",
                 "properties": {
@@ -178,7 +178,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "open_project",
-            "打开 .stn 工程文件（2.0 文件抢锁重建工作库；1.0 旧文件自动转译为临时工程并备份原文件）。写操作（会话）。",
+            "打开工程文件（.stn2 为 2.0 文件，抢锁重建工作库；.stn 为 1.0 旧文件，自动转译为临时工程并备份原文件）。写操作（会话）。",
             {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             tool_open_project,
         )

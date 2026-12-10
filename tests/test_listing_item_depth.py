@@ -17,7 +17,7 @@ from app.viewmodels import unit_vm
 def _unit_with_depth(tmp_path, depth: str = "3.2"):
     """一个单位工程、一条带埋深的附属构筑物（名称 / 规格同为“雨水检查井”）。"""
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "埋深名称.stn", unit_names=["雨水工程"])
+        NewProjectSpec(path=tmp_path / "埋深名称.stn2", unit_names=["雨水工程"])
     )
     unit = project_io.units(project_io.segments()[0].id)[0]
     assert unit_vm.create_element(

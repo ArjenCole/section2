@@ -27,7 +27,7 @@ from conftest import make_element as _element
 @pytest.fixture()
 def three_elements(tmp_path):
     """三个构件的单位工程，返回 (unit, [e1, e2, e3] 构件 id)。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "回车.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "回车.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     ids = [_element(f"管{i}", depth="3", amount="10") for i in "ABC"]
     return unit, ids
@@ -36,7 +36,7 @@ def three_elements(tmp_path):
 @pytest.fixture()
 def four_elements_with_group(tmp_path):
     """四个构件（后三个成组）的单位工程，返回 (unit, [e1..e4], group)。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     ids = [_element(f"管{i}", depth="3", amount="10") for i in "ABCD"]
     group, error = unit_vm.create_trench_group([ids[1], ids[2]])

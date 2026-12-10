@@ -84,7 +84,7 @@ def check_versions(version: str, header_version: str) -> None:
     parts = header_version.split(".")
     if len(parts) != 4 or not all(part.isdigit() for part in parts):
         fail(f"四段数字版本号不合法：{header_version!r}（应形如 2.0.0.1）")
-    print(f"[版本] 显示 {version} | EXE 与 .stn 头 {header_version}")
+    print(f"[版本] 显示 {version} | EXE 与 .stn2 头 {header_version}")
 
 
 def git_state() -> tuple[str, bool, list[str]]:

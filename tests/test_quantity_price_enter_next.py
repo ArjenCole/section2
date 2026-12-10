@@ -30,7 +30,7 @@ from app.views.widgets.table_edit_delegate import (
 def three_row_unit(tmp_path):
     """三个构件、每条一条定额拆分行：定额表 3 行，清单表 6 行（项目行 + 工程量行）。"""
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "回车录价.stn", unit_names=["雨水工程"])
+        NewProjectSpec(path=tmp_path / "回车录价.stn2", unit_names=["雨水工程"])
     )
     segment = project_io.segments()[0]
     unit = project_io.units(segment.id)[0]

@@ -1,4 +1,4 @@
-"""`.stn` 文件信封：1.0 风格 XML 头 + CDATA 包裹的 JSON 数据体。
+"""`.stn2` 文件信封：1.0 风格 XML 头 + CDATA 包裹的 JSON 数据体。
 
 文件整体是一个合法 XML 文档，前半部分沿用旧版 1.0 的格式：
 
@@ -54,7 +54,7 @@ _XML_DECLARATION = '<?xml version="1.0" encoding="utf-8" standalone="yes"?>'
 
 @dataclass
 class StnDocument:
-    """一个 `.stn` 文件的解析结果。"""
+    """一个 `.stn2` 文件的解析结果。"""
 
     #: 头部 `<Assembly><Version>`（保存程序的应用版本号）
     header_version: str
@@ -100,7 +100,7 @@ def write_stn(path: str | Path, data: dict, *, header_version: str = HEADER_VERS
 
 
 def load_stn(path: str | Path) -> StnDocument:
-    """读取并解析 `.stn` 文件，返回头版本与 JSON 数据体。
+    """读取并解析 `.stn2` 文件，返回头版本与 JSON 数据体。
 
     * 不是合法 XML / 缺头 / JSON 坏了 → :class:`NotAProjectFileError`；
     * JSON ``file_version`` 高于本程序 → :class:`SchemaTooNewError`
@@ -126,7 +126,7 @@ def load_stn(path: str | Path) -> StnDocument:
         if root.tag == "Root" and header_version and not header_version.startswith("2"):
             raise NotAProjectFileError(
                 f"这是 1.0 旧版程序保存的工程文件（版本 {header_version}），"
-                "打开时将自动转译为 2.0 格式，原文件自动备份。"
+                "不是 2.0 的 .stn2 工程文件。"
             )
         raise NotAProjectFileError(f"不是有效的工程文件（缺少 JSON 数据体）：{source}")
     try:
@@ -166,6 +166,29 @@ def looks_like_legacy_file(path: str | Path) -> bool:
     version_node = assembly.find("Version") if assembly is not None else None
     version = (version_node.text or "").strip() if version_node is not None else ""
     return bool(version) and not version.startswith("2") and root.find(_BODY_TAG) is None
+
+
+def looks_like_2_0_file(path: str | Path) -> bool:
+    """是否为 2.0 格式的工程文件（带 ``Section2`` 数据体，或头部版本为 2.x）。
+
+    只用于后缀名分派后的兜底判断：后缀是 ``.stn`` 但内容其实是 2.0 格式时，
+    必须拒绝而不是交给 1.0 迁移器——1.0 迁移器会把没有旧节点的 2.0 文件
+    读成一个空工程，静默丢数据。头部版本为 2.x 但没有数据体的损坏文件也
+    按 2.0 处理，给出“后缀不对 / 文件损坏”的明确提示。
+    """
+    try:
+        root = ET.parse(Path(path)).getroot()
+    except (ET.ParseError, OSError, ValueError):
+        return False
+    if root.tag != "Root":
+        return False
+    body_node = root.find(_BODY_TAG)
+    if body_node is not None and (body_node.text or "").strip():
+        return True
+    assembly = root.find("Assembly")
+    version_node = assembly.find("Version") if assembly is not None else None
+    version = (version_node.text or "").strip() if version_node is not None else ""
+    return version.startswith("2")
 
 
 def _xml_escape(text: str) -> str:

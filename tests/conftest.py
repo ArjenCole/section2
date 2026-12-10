@@ -115,7 +115,7 @@ def _clean_keyboard_modifiers():
 @pytest.fixture()
 def project(tmp_path):
     """默认配置的临时工程（单个单位工程「雨水工程」），返回工程文件路径。"""
-    path = tmp_path / "测试工程.stn"
+    path = tmp_path / "测试工程.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨水工程"]))
     return path
 

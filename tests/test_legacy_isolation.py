@@ -4,7 +4,7 @@
   ``legacy_migration``（模块级 import 图检查 + 运行时 sys.modules 检查）；
 * 正常 2.0 工程保存 / 重开后 ``raw_key`` / ``legacy_meta`` 为空、来源原样，
   算量 / 汇总结果与改动前一致（新增可选字段零漂移）；
-* 迁移后的 `.stn` 由 ``open_project`` 正常打开，无迁移专用分支、不弹迁移提示。
+* 迁移后的 `.stn2` 由 ``open_project`` 正常打开，无迁移专用分支、不弹迁移提示。
 """
 
 from __future__ import annotations
@@ -142,7 +142,7 @@ def test_normal_project_keeps_optional_fields_empty(tmp_path: Path, qapp) -> Non
     from app.services.project_io import NewProjectSpec
 
     spec = NewProjectSpec(
-        path=tmp_path / "normal.stn",
+        path=tmp_path / "normal.stn2",
         project_name="零漂移工程",
         unit_names=["工程一"],
     )
@@ -192,7 +192,7 @@ def test_migrated_file_opens_without_notice(tmp_path: Path, qapp) -> None:
     from app.services import legacy_migration, project_io
 
     source = Path(__file__).parent / "fixtures" / "legacy" / "样例-基础版.stn"
-    target = tmp_path / "migrated.stn"
+    target = tmp_path / "migrated.stn2"
     legacy_migration.migrate(source, target)
 
     assert project_io.open_project(target) == target

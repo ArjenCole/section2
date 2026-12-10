@@ -6,8 +6,8 @@
 * ``.xlsx/.xlsm/.xltx`` —— openpyxl 逐工作表展开成制表符表格（读缓存值，
   单元格显示什么就取什么）；
 * ``.docx`` —— zipfile + XML 逐段抽取正文与表格（不引第三方依赖）；
-* 其余按文本读（UTF-8 失败回退 GBK，再失败报错），含 ``.stn`` 工程文件、
-  CSV / JSON / XML / Markdown 等；
+* 其余按文本读（UTF-8 失败回退 GBK，再失败报错），含 ``.stn2`` 工程文件、
+  ``.stn`` 旧版工程文件、CSV / JSON / XML / Markdown 等；
 * ``.pdf`` 需要可选依赖 pypdf，未安装时给出明确提示。
 
 超长文件按字符截断（附截断说明），避免一次性挤爆模型上下文。
@@ -29,17 +29,17 @@ _MAX_SHEET_COLS = 64
 _MAX_DOCX_PARAGRAPHS = 8000
 
 _TEXT_SUFFIXES = {
-    ".csv", ".txt", ".json", ".xml", ".md", ".stn", ".log", ".ini",
+    ".csv", ".txt", ".json", ".xml", ".md", ".stn2", ".stn", ".log", ".ini",
     ".toml", ".yaml", ".yml", ".py", ".sql", ".htm", ".html",
 }
 _EXCEL_SUFFIXES = {".xlsx", ".xlsm", ".xltx"}
 
 #: 文件选择对话框的过滤器（与 extract_text 支持范围一致）
 FILE_DIALOG_FILTER = (
-    "所有支持的文件 (*.xlsx *.xlsm *.xltx *.docx *.csv *.txt *.json *.xml *.md *.stn *.log *.py);;"
+    "所有支持的文件 (*.xlsx *.xlsm *.xltx *.docx *.csv *.txt *.json *.xml *.md *.stn2 *.stn *.log *.py);;"
     "Excel 工作簿 (*.xlsx *.xlsm *.xltx);;"
     "Word 文档 (*.docx);;"
-    "文本/数据文件 (*.csv *.txt *.json *.xml *.md *.stn *.log *.py);;"
+    "文本/数据文件 (*.csv *.txt *.json *.xml *.md *.stn2 *.stn *.log *.py);;"
     "全部文件 (*.*)"
 )
 

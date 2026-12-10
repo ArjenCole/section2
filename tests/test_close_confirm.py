@@ -65,9 +65,9 @@ def test_save_goes_to_save_as(transient_window, monkeypatch) -> None:
 
 
 def test_save_as_writes_file(transient_window, monkeypatch, tmp_path) -> None:
-    """保存 → 另存为成功写出 .stn 后允许继续。"""
+    """保存 → 另存为成功写出 .stn2 后允许继续。"""
     _prompt_with(monkeypatch, QMessageBox.StandardButton.Save)
-    target = tmp_path / "另存工程.stn"
+    target = tmp_path / "另存工程.stn2"
     monkeypatch.setattr(
         transient_window, "_prompt_save_as_path", lambda caption: target
     )

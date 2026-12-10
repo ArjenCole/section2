@@ -21,6 +21,7 @@ from pathlib import Path
 
 from app.core.atlas_candidates import CANDIDATE_ANGLES, combo_key
 from app.core.models import base as orm
+from app.core.version import with_project_suffix
 from app.core.models.models import (
     CATEGORY_BURIED,
     CATEGORY_STRUCTURE,
@@ -69,8 +70,8 @@ _PRICE_DN_RE = re.compile(r"(?<=\s)Dn(?=\d)")
 # 对外入口
 # --------------------------------------------------------------------------- #
 def migrate(source: str | Path, target: str | Path) -> MigrationReport:
-    """解析旧工程并写出新的 .stn；失败时删除半成品文件后抛出。"""
-    target_path = Path(target)
+    """解析旧工程并写出新的 .stn2；失败时删除半成品文件后抛出。"""
+    target_path = with_project_suffix(target)
     try:
         report = build_legacy_database(source)
         report.target = str(target_path)
@@ -97,7 +98,7 @@ def build_legacy_database(source: str | Path) -> MigrationReport:
     """解析旧工程并写入新建的临时工作库，返回迁移报告。
 
     打开旧版文件自动转译（project_io.open_legacy_project）与导出迁移
-    （migrate）共用：只建库不写 `.stn` 文件、转译后保持打开（工作库里的
+    （migrate）共用：只建库不写 `.stn2` 文件、转译后保持打开（工作库里的
     数据就是转译结果）。失败时抛异常，工作库由调用方负责关闭。
     """
     from app.services.atlas import component_library

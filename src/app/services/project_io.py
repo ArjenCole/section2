@@ -2,9 +2,13 @@
 
 新建 / 打开 / 保存 / 另存为 / 关闭、``.lock`` 文件锁防双开、Backup 自动备份
 （存软件数据目录，不写工程文件旁边）。
-工程文件是 `.stn`（1.0 风格 XML 头 + JSON 数据体，见 stn_format / stn_codec）；
+工程文件是 `.stn2`（1.0 风格 XML 头 + JSON 数据体，见 stn_format / stn_codec）；
 内存里的工作载体是临时 SQLite 工作库（见 core.models.base），保存 = 把工作库
-整体写出为 `.stn`。业务代码不直接建连接，统一走这里。
+整体写出为 `.stn2`。业务代码不直接建连接，统一走这里。
+
+后缀名决定文件按哪个版本处理：``.stn`` 一律当作 1.0 旧版文件（自动转译，
+见 open_legacy_project），``.stn2`` 才是 2.0 文件。2.0 内测阶段用 ``.stn``
+保存的少量文件不再兼容——它们会被当作 1.0 文件而拒绝，避免误读成空工程。
 
 打开 1.0 旧版文件时自动转译（brackets 同款，见 open_legacy_project）：
 原文件备份到软件数据目录的 migration_backup 后原样保留，转译结果处于
@@ -36,9 +40,10 @@ from app.core.version import (
     BACKUP_DIR_NAME,
     BACKUP_KEEP,
     DEFAULT_ATLAS_NAME,
+    LEGACY_PROJECT_SUFFIX,
     LOCK_PREFIX,
-    PROJECT_SUFFIX,
     STN_FILE_VERSION,
+    with_project_suffix,
 )
 from app.core.main_thread import ensure_main_thread
 from app.core.models import base as orm
@@ -141,11 +146,34 @@ _backup_done_for_session = False
 _original_path: Path | None = None
 # 打开旧版文件转译后给界面的提示文案（brackets2 同款 last_migration_notice）
 _last_migration_notice = ""
+#: 上面那条提示的标题：1.0 转译与“旧结构升级”不是一回事，标题要分开
+_last_migration_title = ""
+
+#: 结构版本升级时值得告诉用户的变化：``(file_version, 说明)``，file_version 是
+#: 该变化引入的版本。打开旧结构文件时只列它之后的变化——v2 起已没有多原则
+#: 引用，再把“多围护已按主原则降级”弹给 v2 文件，会让人误以为打开的是 1.0 文件。
+_STRUCTURE_CHANGES: tuple[tuple[int, str], ...] = (
+    (
+        2,
+        "多围护/多地基原则引用（2.0 已取消该功能）已按主要原则降级为单原则，"
+        "占比信息见迁移备份或原文件。",
+    ),
+    (
+        4,
+        "工作面宽表改为按管径分档：旧表的管径档已无损转成行，"
+        "包封埋管 / 箱涵-管廊的宽度改为原则上的单值。",
+    ),
+    (
+        5,
+        "降水措施由“深度|间隔|侧数”五个固定列改为措施行（埋深阈值 + 公式构件），"
+        "勾选状态与间隔 / 侧数沿用原值。",
+    ),
+)
 # 撤销 / 重做恢复工作库期间为 True：commit 只落盘不再压撤销快照
 # （brackets2 reload_from_doc(snapshot=False) 的同款语义）
 _restoring_snapshot = False
 
-# 落盘防抖窗口（毫秒）：窗口内的连续提交只写一次 `.stn`。撤销快照仍每次
+# 落盘防抖窗口（毫秒）：窗口内的连续提交只写一次 `.stn2`。撤销快照仍每次
 # commit 即时入栈（内存操作），延后的只是文件写入——崩溃最多丢窗口内最后
 # 几百毫秒的文件落盘，工作库与 Backup 机制兜底。
 _DEFERRED_FLUSH_MS = 400
@@ -162,7 +190,7 @@ _write_pending: dict | None = None
 # 路径与锁
 # --------------------------------------------------------------------------- #
 def lock_path(path: str | Path) -> Path:
-    """锁文件路径：工程同目录下的 ``~$工程文件.stn``（Office 属主文件同款）。"""
+    """锁文件路径：工程同目录下的 ``~$工程文件.stn2``（Office 属主文件同款）。"""
     project = Path(path)
     return project.with_name(f"{LOCK_PREFIX}{project.name}")
 
@@ -365,7 +393,7 @@ def new_project(spec: NewProjectSpec) -> Path | None:
     """按向导收集的信息建工程并打开。
 
     ``spec.path`` 为 ``None`` 时新建临时工程：还没有工程文件，首次保存
-    （save_as）时才确定正式路径。指定路径时立即写出 `.stn` 文件，
+    （save_as）时才确定正式路径。指定路径时立即写出 `.stn2` 文件，
     同路径已存在的旧文件会被覆盖。返回工程文件路径（临时工程为 None）。
     """
     global _original_path, _backup_done_for_session
@@ -385,8 +413,7 @@ def new_project(spec: NewProjectSpec) -> Path | None:
         # 临时工程内容尚未保存到任何文件：不设保存点，标题从一开始就带 *
         undo_stack.reset(stn_codec.dump_database(), saved=False)
         return None
-    if path.suffix.lower() != PROJECT_SUFFIX:
-        path = path.with_suffix(PROJECT_SUFFIX)
+    path = with_project_suffix(path)
     try:
         acquire_lock(path)  # 先抢锁：已被别的进程打开时不覆盖文件
         _write_project_file(path)
@@ -422,15 +449,52 @@ def _seed_new_project(spec: NewProjectSpec) -> None:
     orm.commit()
 
 
+def _structure_upgrade_notice(file_version: int, app_version: str) -> str:
+    """旧结构 ``.stn2`` 打开时的提示文案。
+
+    结构版本（``file_version``）与程序版本不是一回事：2.0 内测期每改一次
+    JSON 结构就 +1，alpha.2 写的文件是 v2，当前程序已是 v5。这类文件确实是
+    2.0 程序保存的，提示里要说清“由哪个版本保存”，并且只列它之后的结构变化。
+    """
+    lines = [
+        f"工程文件是旧结构（file_version {file_version}）保存的，"
+        f"已升级到当前结构（file_version {STN_FILE_VERSION}）。",
+        (
+            f"该文件由 Section {app_version} 保存（2.0 内测版），内容已按当前结构读取。"
+            if app_version
+            else "该文件由 2.0 早期内测版保存，内容已按当前结构读取。"
+        ),
+    ]
+    lines.extend(
+        f"· {text}" for since, text in _STRUCTURE_CHANGES if file_version < since
+    )
+    if file_version == 3:
+        # v3 是未发布的中间结构（面宽表按埋深分档），深度档无法对应管径
+        lines.append(
+            "· v3 未发布中间结构（面宽表按埋深分档）的深度档行无法对应管径，"
+            "已按默认表补齐。"
+        )
+    lines.append("保存后文件即写为当前结构；若要保留原结构，请先备份原文件。")
+    return "\n".join(lines)
+
+
 def open_project(path: str | Path) -> Path | None:
     """打开工程，返回工程文件路径。
 
-    2.0 文件：先检查占用 → 解析 → 抢锁 → 由 JSON 重建工作库，返回文件路径。
-    1.0 旧版文件：自动转译（brackets 同款，见 :func:`open_legacy_project`），
-    工程进入“尚未保存”的临时状态，返回 None；提示文案见
-    :func:`last_migration_notice`。
+    后缀名决定按哪个版本处理：
+
+    * ``.stn``：一律按 1.0 旧版文件处理，自动转译（见
+      :func:`open_legacy_project`），工程进入“尚未保存”的临时状态，返回
+      None；提示文案见 :func:`last_migration_notice`。
+    * ``.stn2``：2.0 文件，先检查占用 → 解析 → 抢锁 → 由 JSON 重建工作库，
+      返回文件路径。
+
+    2.0 内测阶段用 ``.stn`` 保存的少量文件不再兼容：即使内容其实是 2.0
+    格式，也会按“``.stn`` = 1.0”的规则拒绝，绝不让 1.0 迁移器把它读成
+    空工程。
     """
-    global _original_path, _backup_done_for_session, _last_migration_notice
+    global _original_path, _backup_done_for_session
+    global _last_migration_notice, _last_migration_title
 
     ensure_main_thread("打开工程")
     target = Path(path)
@@ -441,6 +505,26 @@ def open_project(path: str | Path) -> Path | None:
         _original_path is not None
         and target.resolve() == Path(_original_path).resolve()
     )
+
+    # 后缀名是唯一分派依据：.stn = 1.0，.stn2（及其它后缀）= 2.0。
+    if target.suffix.lower() == LEGACY_PROJECT_SUFFIX:
+        if stn_format.looks_like_2_0_file(target):
+            raise ProjectIoError(
+                f"“{target.name}”的后缀名是 .stn，2.0 会把 .stn 一律当作 1.0 旧版文件。\n"
+                "这个文件实际是 2.0 格式（内测阶段用 .stn 保存的工程），"
+                "2.0 已不再兼容这种文件。"
+            )
+        if not stn_format.looks_like_legacy_file(target):
+            # 后缀对，但内容既不是 1.0 也不是 2.0（损坏 / 改了扩展名的其它文件）。
+            # 不能交给迁移器：它会把没有旧节点的 XML 读成空工程，静默丢数据。
+            raise orm.NotAProjectFileError(
+                f"不是有效的 1.0 工程文件：{target}\n"
+                "文件缺少 1.0 的 Root / Assembly/Version 头。"
+            )
+        if not reopening_same:
+            close_project()
+        return open_legacy_project(target)
+
     if not reopening_same:
         # 先看占用，避免读到别人正在写的半成品；真正抢锁在解析成功后
         _reject_foreign_lock(target)
@@ -450,11 +534,12 @@ def open_project(path: str | Path) -> Path | None:
 
     try:
         document = stn_format.load_stn(target)
-    except orm.NotAProjectFileError:
+    except orm.NotAProjectFileError as error:
         if stn_format.looks_like_legacy_file(target):
-            if not reopening_same:
-                close_project()
-            return open_legacy_project(target)
+            raise ProjectIoError(
+                f"“{target.name}”的内容是 1.0 旧版工程，但后缀名是 .stn2。\n"
+                "2.0 只把 .stn 当作 1.0 文件；请把后缀名改为 .stn 后再打开。"
+            ) from error
         raise
 
     file_version = int(document.data.get("file_version") or 0)
@@ -480,13 +565,11 @@ def open_project(path: str | Path) -> Path | None:
         raise
 
     if file_version < STN_FILE_VERSION:
-        # 旧结构版本：stn_codec 已兼容读取；多原则引用（v1）按主原则降级
-        _last_migration_notice = (
-            f"工程文件是旧结构（file_version {file_version}）保存的，"
-            "已升级到当前结构。\n"
-            "多围护/多地基原则引用（2.0 已取消该功能）已按主要原则降级为单原则，"
-            "占比信息见迁移备份或原文件。"
+        # 旧结构版本：stn_codec 已兼容读取；提示只讲这个文件真正经历过的变化
+        _last_migration_notice = _structure_upgrade_notice(
+            file_version, str(document.data.get("app_version") or "")
         )
+        _last_migration_title = "工程文件结构已升级"
     _original_path = target
     _backup_done_for_session = False
     undo_stack.reset(stn_codec.dump_database())
@@ -501,20 +584,28 @@ def open_legacy_project(path: str | Path) -> None:
     到软件数据目录的 migration_backup（备份失败只降级提示、不阻断打开）。
     转译完成后处于打开状态，返回 None（临时工程没有文件路径）。
     """
-    global _original_path, _backup_done_for_session, _last_migration_notice
+    global _original_path, _backup_done_for_session
+    global _last_migration_notice, _last_migration_title
 
     ensure_main_thread("打开旧版工程")
     source = Path(path)
+    migration_module = None
     try:
         # 延迟 import：迁移包只允许在检测到 1.0 文件后进入（架构约束，
         # 见 docs/legacy_migration_plan.md §0.1.1）
-        from app.services import legacy_migration
+        from app.services import legacy_migration as migration_module
 
-        report = legacy_migration.build_legacy_database(source)
+        report = migration_module.build_legacy_database(source)
     except Exception as error:
         orm.close_database()
         if isinstance(error, orm.ProjectFileError):
             raise
+        if migration_module is not None and isinstance(
+            error, migration_module.MigrationError
+        ):
+            raise orm.NotAProjectFileError(
+                f"不是有效的 1.0 工程文件：{source}\n{error}"
+            ) from error
         raise ProjectIoError(f"打开旧版工程失败：{error}") from error
     _original_path = None
     _backup_done_for_session = False
@@ -529,8 +620,9 @@ def open_legacy_project(path: str | Path) -> None:
         f"打开的是老版本（{report.schema_version or '版本未知'}）文件，"
         "已自动转译为 2.0 格式。\n"
         f"{backup_note}\n"
-        "当前工程尚未保存到文件，原文件不会被覆盖；请用「另存为」保存为新的 .stn 工程。"
+        "当前工程尚未保存到文件，原文件不会被覆盖；请用「另存为」保存为新的 .stn2 工程。"
     )
+    _last_migration_title = "已转译旧版工程"
     # 转译结果只进临时工作库：内容尚未保存到任何文件，不设保存点（标题带 *）
     undo_stack.reset(stn_codec.dump_database(), saved=False)
 
@@ -543,8 +635,13 @@ def last_migration_notice() -> str:
     return _last_migration_notice
 
 
+def last_migration_title() -> str:
+    """最近一次打开工程所弹提示的标题（1.0 转译 / 旧结构升级）；无提示时为空。"""
+    return _last_migration_title
+
+
 def save() -> Path | None:
-    """显式保存：把工作库整体写出为 `.stn` + 备份一份。
+    """显式保存：把工作库整体写出为 `.stn2` + 备份一份。
 
     临时工程（尚未保存过）没有可保存的文件，由界面层引导用户
     走另存为流程选择保存位置。
@@ -573,9 +670,7 @@ def save_as(path: str | Path) -> Path:
         raise ProjectIoError("尚未打开工程，无法另存为。")
     old_path = _original_path
     was_transient = old_path is None
-    target = Path(path)
-    if target.suffix.lower() != PROJECT_SUFFIX:
-        target = target.with_suffix(PROJECT_SUFFIX)
+    target = with_project_suffix(path)
     if not was_transient and target.resolve() == Path(old_path).resolve():
         return _original_path
     _reject_foreign_lock(target)
@@ -607,7 +702,8 @@ def close_project() -> Path | None:
 
     防抖窗口内挂起的写出在关闭前立即落盘，不会丢在窗口里。
     """
-    global _original_path, _backup_done_for_session, _last_migration_notice
+    global _original_path, _backup_done_for_session
+    global _last_migration_notice, _last_migration_title
 
     ensure_main_thread("关闭工程")
     path = _original_path
@@ -615,6 +711,7 @@ def close_project() -> Path | None:
         _original_path = None
         _backup_done_for_session = False
         _last_migration_notice = ""
+        _last_migration_title = ""
         _discard_pending_write()
         undo_stack.clear()
         return None
@@ -629,6 +726,7 @@ def close_project() -> Path | None:
     _original_path = None
     _backup_done_for_session = False
     _last_migration_notice = ""
+    _last_migration_title = ""
     return path
 
 
@@ -636,7 +734,7 @@ def commit() -> None:
     """一次修改落盘（自动保存）；本次打开后的第一次修改会顺手备份一份。
 
     业务侧的所有修改都汇聚到本函数，因此这里同时是撤销快照的唯一入口：
-    整库导出一份 JSON，既压进撤销栈又供 `.stn` 写出复用（不导出两遍）。
+    整库导出一份 JSON，既压进撤销栈又供 `.stn2` 写出复用（不导出两遍）。
     撤销 / 重做恢复期间（``_restoring_snapshot``）不记录。
 
     文件写出默认经防抖调度器延后合并（见 :func:`set_flush_scheduler`）：
@@ -665,7 +763,7 @@ def _clear_calc_cache_if_dirty() -> None:
 
 
 def _finish_commit(data: dict) -> None:
-    """commit 的后半段：撤销快照入栈 + `.stn` 写出（同步或防抖）+ 首改备份。
+    """commit 的后半段：撤销快照入栈 + `.stn2` 写出（同步或防抖）+ 首改备份。
 
     撤销 / 重做（:func:`restore_snapshot`）复用：恢复期间抑制快照记录，
     且直接复用恢复用的 JSON，不再整库重复导出一遍。
@@ -753,7 +851,7 @@ def restore_snapshot(data: dict) -> None:
 
 
 def _write_project_file(path: Path | None = None, *, data: dict | None = None) -> Path:
-    """把当前工作库整体写出为 `.stn` 工程文件（保存 / 另存为 / 新建共用）。
+    """把当前工作库整体写出为 `.stn2` 工程文件（保存 / 另存为 / 新建共用）。
 
     ``data`` 传入已导出的 JSON 数据体时直接使用：commit 的导出结果同时
     供撤销快照复用，避免整库导出两遍。
@@ -809,7 +907,7 @@ def update_basic_info(
     """更新工程基本信息（项目名称 / 项目编号 / 编制人），有改动时落盘并返回 True。
 
     只改传入的字段（``None`` = 保持不变）。写入走 :func:`commit`，因此自动保存、
-    撤销快照与 `.stn` 头部 ``mcBasicInfo`` 的镜像都会同步更新。项目名称是
+    撤销快照与 `.stn2` 头部 ``mcBasicInfo`` 的镜像都会同步更新。项目名称是
     1.0 文件头的必填项，不允许为空。
     """
     if not orm.is_open():
@@ -1549,7 +1647,7 @@ def backup_count(path: str | Path) -> int:
 def create_backup() -> Path | None:
     """把当前工程文件复制到软件数据目录的备份文件夹，并只保留最近 20 份。
 
-    目标：``<软件数据目录>\\Backup\\<工程名>_<路径摘要>\\<工程名>_yyMMdd_HHmmss.stn``。
+    目标：``<软件数据目录>\\Backup\\<工程名>_<路径摘要>\\<工程名>_yyMMdd_HHmmss.stn2``。
     """
     path = _original_path
     if path is None or not path.exists():

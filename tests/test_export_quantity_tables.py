@@ -19,7 +19,7 @@ def _two_unit_project(tmp_path: Path) -> list[int]:
 
     雨水工程：垫层 2.0 × 数量 2 = 4；污水工程：垫层 1.0 × 数量 3 = 3。
     """
-    path = tmp_path / "导出测试.stn"
+    path = tmp_path / "导出测试.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨水工程", "污水工程"]))
     segment = project_io.segments()[0]
     units = project_io.units(segment.id)
@@ -149,7 +149,7 @@ def test_export_subset_excludes_unchecked(tmp_path) -> None:
 
 def test_export_empty_unit_writes_header_only(tmp_path) -> None:
     """没有构件的单位工程也照常出表（工程量表只有表头，费用汇总合计 0）。"""
-    path = tmp_path / "空工程.stn"
+    path = tmp_path / "空工程.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨水工程"]))
     segment = project_io.segments()[0]
     unit_ids = [unit.id for unit in project_io.units(segment.id)]
@@ -162,7 +162,7 @@ def test_export_empty_unit_writes_header_only(tmp_path) -> None:
 
 def test_unit_sheet_names_prefixed_with_segment(tmp_path) -> None:
     """单位工程表 sheet 名带标段前缀；跨标段同名单位靠前缀天然区分。"""
-    path = tmp_path / "同名.stn"
+    path = tmp_path / "同名.stn2"
     project_io.new_project(
         NewProjectSpec(
             path=path, segment_names=["标段一", "标段二"], unit_names=["同名工程"]
@@ -187,7 +187,7 @@ def test_same_name_units_in_one_segment_get_numbered_sheets(tmp_path) -> None:
     from app.core.models import base as orm
     from app.core.models.models import Unit
 
-    path = tmp_path / "同段同名.stn"
+    path = tmp_path / "同段同名.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["同名工程"]))
     segment = project_io.segments()[0]
     unit_ids = [unit.id for unit in project_io.units(segment.id)]
@@ -315,7 +315,7 @@ def test_export_merged_same_name_listing_groups(tmp_path) -> None:
     """同名同规格的清单项目跨单位合并：数量相加、拆分行合并。"""
     from app.core.models.models import CATEGORY_STRUCTURE
 
-    path = tmp_path / "同名工程.stn"
+    path = tmp_path / "同名工程.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨水工程", "污水工程"]))
     segment = project_io.segments()[0]
     units = project_io.units(segment.id)
@@ -351,7 +351,7 @@ def test_unit_name_with_invalid_chars_sanitized_in_sheet_title(tmp_path) -> None
     """单位工程名带 Excel 非法字符：sheet 名里替换为下划线，表内容不受影响。"""
     from app.core.models.models import CATEGORY_STRUCTURE
 
-    path = tmp_path / "名字测试.stn"
+    path = tmp_path / "名字测试.stn2"
     project_io.new_project(NewProjectSpec(path=path, unit_names=["雨/水:工程"]))
     segment = project_io.segments()[0]
     unit = project_io.units(segment.id)[0]

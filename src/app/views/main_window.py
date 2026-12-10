@@ -46,6 +46,7 @@ from app.core.version import (
     APP_VERSION,
     IS_PRERELEASE,
     PROJECT_FILE_FILTER,
+    PROJECT_OPEN_FILE_FILTER,
 )
 from app.core.models.base import NotAProjectFileError, ProjectFileError, SchemaTooNewError
 from app.core.paths import resources_dir
@@ -646,6 +647,7 @@ class MainWindow(QMainWindow):
         "act_theme": "moon",
         "act_ai_panel": "panel-right",
         "act_manual": "book-open",
+        "act_associate": "link",
     }
 
     def _build_actions(self) -> None:
@@ -705,6 +707,10 @@ class MainWindow(QMainWindow):
         # 使用手册：打开随程序分发的 resources/manual/Section2使用手册.docx
         self._act_manual = self._action("使用手册(&M)", self._open_manual)
         self._act_about = self._action("关于 Section", self._about)
+        # 文件关联：把 .stn2 关联到本程序，并安装基于 1.0 .stn 图标绘制的 .stn2 图标
+        self._act_associate = self._action(
+            "关联 .stn2 工程文件…", self._associate_project_files
+        )
 
         for attr, icon_name in self._ACTION_ICONS.items():
             action = getattr(self, f"_{attr}")
@@ -847,6 +853,9 @@ class MainWindow(QMainWindow):
 
         help_menu = menubar.addMenu("帮助(&H)")
         help_menu.addAction(self._act_manual)
+        help_menu.addSeparator()
+        help_menu.addAction(self._act_associate)
+        help_menu.addSeparator()
         help_menu.addAction(self._act_about)
 
     def _build_toolbar(self) -> None:
@@ -899,7 +908,7 @@ class MainWindow(QMainWindow):
         # 撤销快照的界面状态由主窗体提供，栈变化后刷新按钮可用态（brackets2 同款注入）
         undo_stack.set_ui_provider(self._capture_ui_state)
         undo_stack.set_listener(self._update_undo_actions)
-        # commit 的 .stn 落盘防抖：连续编辑（回车跳行录数）窗口内只写一次文件。
+        # commit 的 .stn2 落盘防抖：连续编辑（回车跳行录数）窗口内只写一次文件。
         # 挂起的写出在关闭工程 / 另存为 / 退出前由 project_io 主动落盘兜底。
         self._install_deferred_save()
         # commit 时刻界面还没按新数据刷新（unit_changed → QTimer 延后重装表格），
@@ -1091,7 +1100,7 @@ class MainWindow(QMainWindow):
         if not project_io.is_open():
             # 未开工程：标题就是应用名本身——Qt 会把 applicationDisplayName
             # （Section2）追加到窗口标题后，标题已含本名时不再追加，任务栏
-            # 就只显示 Section2（开工程时显示“工程.stn - Section2”）
+            # 就只显示 Section2（开工程时显示“工程.stn2 - Section2”）
             title = APP_TITLE_NAME
         else:
             # 任务栏 / 开始菜单只显示文件名（Quotor 同款，不拼应用名）：
@@ -1201,7 +1210,9 @@ class MainWindow(QMainWindow):
         if not self._prompt_save_if_unsaved():
             return
         start = get_config().last_dir or str(suggested_dir())
-        target, _filter = QFileDialog.getOpenFileName(self, "打开工程", start, PROJECT_FILE_FILTER)
+        target, _filter = QFileDialog.getOpenFileName(
+            self, "打开工程", start, PROJECT_OPEN_FILE_FILTER
+        )
         if target:
             self._open_path(target)
 
@@ -1232,10 +1243,15 @@ class MainWindow(QMainWindow):
         self._show_migration_notice()
 
     def _show_migration_notice(self) -> None:
-        """打开 1.0 旧版文件自动转译后的提示（brackets 同款：last_migration_notice）。"""
+        """打开旧版文件 / 旧结构文件后的提示（brackets 同款：last_migration_notice）。
+
+        标题由 project_io 给出：1.0 文件是“已转译旧版工程”，2.0 早期内测版
+        保存的旧结构 .stn2 只是结构升级，不能也叫“旧版工程”。
+        """
         notice = project_io.last_migration_notice()
         if notice:
-            FramelessMessageBox.information(self, "已转译旧版工程", notice)
+            title = project_io.last_migration_title() or "工程文件已升级"
+            FramelessMessageBox.information(self, title, notice)
 
     def _save_project(self) -> None:
         if project_io.is_transient():
@@ -1299,7 +1315,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ 撤销 / 重做
     def _install_deferred_save(self) -> None:
-        """给 project_io 注入 `.stn` 落盘防抖调度器（QTimer 单次触发）。
+        """给 project_io 注入 `.stn2` 落盘防抖调度器（QTimer 单次触发）。
 
         连续 commit 时反复重启计时（窗口 = project_io._DEFERRED_FLUSH_MS），
         归零后执行挂起的写出；期间显式保存会把挂起清掉，回调空跑一次无害。
@@ -1521,6 +1537,89 @@ class MainWindow(QMainWindow):
             bus().status_message.emit("AI 正在执行写操作…", 3000)
         return approved
 
+    def _associate_project_files(self) -> None:
+        """把 .stn2 设为当前程序的默认打开类型，并安装金色 .stn2 文件图标。
+
+        1.0 版启动时会询问是否关联 .stn；2.0 改成帮助菜单里的显式入口，避免
+        每次启动都打扰用户。关联写入当前用户注册表（HKCU\\Software\\Classes），
+        不需要管理员权限；同时清掉旧的 UserChoice，让本程序真正成为默认程序，
+        并安装 resources/icons/stn2.ico（金色 .stn2 文件图标）。
+        """
+        from app.services import file_association
+
+        if not file_association.is_supported():
+            FramelessMessageBox.information(
+                self,
+                "关联 .stn2 工程文件",
+                "文件关联功能目前只支持 Windows。",
+            )
+            return
+
+        try:
+            source = file_association.icon_source_path()
+            if not source.is_file():
+                raise file_association.FileAssociationError(
+                    f"找不到 .stn2 文件图标：{source}\n"
+                    "安装包可能不完整，请重新安装软件。"
+                )
+            program = file_association.application_display_path()
+            icon = file_association.icon_target_path()
+        except Exception as error:  # noqa: BLE001 - 只提示，不打断主流程
+            self._error("关联 .stn2 工程文件", str(error))
+            return
+
+        approved = (
+            FramelessMessageBox.question(
+                self,
+                "关联 .stn2 工程文件",
+                "将把 .stn2 工程文件设为用当前程序打开，并把系统里的 .stn2\n"
+                "文件图标换成新的金色图标。\n\n"
+                f"程序：{program}\n"
+                f"图标：{icon}\n\n"
+                "关联写入当前用户的注册表，不需要管理员权限。是否继续？",
+                FramelessMessageBox.StandardButton.Yes
+                | FramelessMessageBox.StandardButton.No,
+                FramelessMessageBox.StandardButton.Yes,
+                button_texts={
+                    FramelessMessageBox.StandardButton.Yes: "关联",
+                    FramelessMessageBox.StandardButton.No: "取消",
+                },
+            )
+            == FramelessMessageBox.StandardButton.Yes
+        )
+        if not approved:
+            return
+
+        try:
+            result = file_association.associate()
+        except Exception as error:  # noqa: BLE001 - 注册表失败要给用户看原因
+            self._error("关联失败", f"未能写入 .stn2 文件关联：\n{error}")
+            return
+
+        if result.user_choice_existed and not result.user_choice_cleared:
+            default_note = (
+                "\n\n注意：系统里原本已有 .stn2 的默认打开方式，Windows 不允许"
+                "程序自动替换。\n请在 .stn2 文件上右键 → 打开方式 → 选择其他应用 →"
+                " Section 2.0，并勾选“始终使用此应用”。"
+            )
+        else:
+            default_note = "\n\n已将 Section 2.0 设为 .stn2 文件的默认打开程序。"
+        dev_note = (
+            ""
+            if getattr(sys, "frozen", False)
+            else "\n\n当前是开发环境：关联指向 Python 解释器和 main.py；"
+            "打包版会关联 Section2.exe。"
+        )
+        FramelessMessageBox.information(
+            self,
+            "关联成功",
+            ".stn2 工程文件已关联到 Section 2.0，文件图标也已更新。"
+            f"{default_note}\n\n"
+            f"图标：{result.icon_path}\n\n"
+            "如果资源管理器没有立即刷新图标，请稍等几秒或重新打开一个文件夹。"
+            f"{dev_note}",
+        )
+
     def _about(self) -> None:
         # 内测版额外标注渠道并提醒备份：同事拿到的包可能不是正式数据格式
         channel = "内测版" if IS_PRERELEASE else "正式版"
@@ -1535,7 +1634,7 @@ class MainWindow(QMainWindow):
             "关于 Section",
             f"{APP_DISPLAY_NAME}　版本 {APP_VERSION}（{channel}）<br><br>"
             "线性工程（市政管道）工程量计算软件，Python + PySide6 重写版。<br>"
-            "工程文件：.stn（1.0 兼容头 + JSON 数据体）<br><br>"
+            "工程文件：.stn2（1.0 兼容头 + JSON 数据体；.stn 为 1.0 旧版文件）<br><br>"
             "参考初代 C# 版 section 1.2.2.171220_beta。"
             f"{notice}",
         )

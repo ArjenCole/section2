@@ -35,7 +35,7 @@ from conftest import make_element as _element
 @pytest.fixture()
 def unit_with_amounts(tmp_path):
     """四条构件：算式 / 纯小数 / 负纯小数 / 无效算式；返回 (unit, 构件 id 列表)。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "数量算式.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "数量算式.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     ids = [
         _element("管A", amount="2.5+0.3"),
@@ -117,7 +117,7 @@ def test_double_click_editor_shows_expression_and_commit_shows_result(
 
 def test_depth_paints_result_and_editor_shows_expression(qapp, tmp_path) -> None:
     """埋深列与数量列同口径：平时显示结果，双击编辑器里是算式原文。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "埋深算式.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "埋深算式.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     element_id = _element("管A", depth="2.5+0.5", amount="10")
 
@@ -186,7 +186,7 @@ def test_editing_to_plain_number_clears_result_override(qapp, unit_with_amounts)
 
 def test_group_parent_amount_also_shows_result(qapp, tmp_path) -> None:
     """合槽父行（L_组）与强制同步的子构件行同样显示结果。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽数量.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽数量.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     ids = [_element(f"管{i}", amount="10") for i in "AB"]
     group, error = unit_vm.create_trench_group(ids)
@@ -270,7 +270,7 @@ def test_formula_mode_toggle_refreshes_loaded_rows(
 def test_formula_mode_group_parent_amount(qapp, tmp_path, set_display_mode) -> None:
     """合槽父行数量随口径切换；父行埋深格（恒 "-"）不被重算成警示色。"""
     set_display_mode("formula")
-    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽算式.stn", unit_names=["雨水工程"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "合槽算式.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     ids = [_element(f"管{i}", amount="10") for i in "AB"]
     group, error = unit_vm.create_trench_group(ids)

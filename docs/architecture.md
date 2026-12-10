@@ -49,7 +49,7 @@ AI 工具（M8）走同一条 3~6，因此界面与 AI 改数据不会出现两�
 所有修改的唯一漏斗，落盘的同时把 `stn_codec.dump_database()` 的 JSON 数据体
 （剔除每次提交都变的 `saved_at`，保证"内容未变"可判定）连同界面状态压进撤销栈。
 撤销 / 重做就是用快照重建临时工作库（`project_io.restore_snapshot`，期间
-`_restoring_snapshot` 抑制重复记录），再按"提交即落盘"语义重写 `.stn` 文件。
+`_restoring_snapshot` 抑制重复记录），再按"提交即落盘"语义重写 `.stn2` 文件。
 
 原则：最多 25 步且快照总字节 ≤ 10 MB
 双上限淘汰最旧；内容未变的重复提交只刷新界面状态、不占步数；新变更清除重做
@@ -97,7 +97,7 @@ commit"的中间态，如改一格候选参数触发重匹配）。
 
 ## 工程文件
 
-`.stn` = **1.0 风格 XML 头 + CDATA 包裹的 JSON 数据体**（单文本文件）：
+`.stn2` = **1.0 风格 XML 头 + CDATA 包裹的 JSON 数据体**（单文本文件）：
 
 * XML 头沿用 1.0 格式（`Assembly/Version` + `mcBasicInfo`），唯一目的是让旧 1.0 软件
   误打开 2.0 文件时能读出高版本号弹提醒，而不是崩溃；1.0 不认识的 `Section2`
@@ -108,18 +108,35 @@ commit"的中间态，如改一格候选参数触发重匹配）。
 
 信封读写：`services/stn_format.py`；JSON ↔ 数据库编解码：`services/stn_codec.py`。
 运行时数据载体是**临时目录里的 SQLite 工作库**（`core/models/base.py` 的
-`create_working_database`）：打开工程时由 JSON 重建、保存时整体写出为 `.stn`、
+`create_working_database`）：打开工程时由 JSON 重建、保存时整体写出为 `.stn2`、
 关闭即删除。`meta` 表（`schema_version` / `app_version` / `created_at` / `updated_at`）
 只作库内诊断记录；`services/project_io.py` 负责新建/打开/保存/另存/关闭、
 `~$` 属主锁防双开与 Backup 备份。
 
+后缀名是打开时的唯一分派依据：`.stn` 一律交给 1.0 迁移器（`open_legacy_project`），
+`.stn2` 才按 2.0 文件解析。2.0 内测阶段用 `.stn` 保存的文件不再兼容——即使内容
+其实是 2.0 格式，`open_project` 也会在进入迁移器前拒绝（`stn_format.looks_like_2_0_file`），
+避免 1.0 迁移器把没有旧节点的 2.0 XML 读成空工程。反过来，`.stn2` 里若是 1.0
+内容也会被拒绝并提示改回 `.stn`。保存路径统一经 `version.with_project_suffix()`
+规范成 `.stn2`。帮助菜单的「关联 .stn2 工程文件…」由
+`services/file_association.py` 处理：把 `resources/icons/stn2.ico` 复制到用户数据
+目录，再写 `HKCU\Software\Classes`（`.stn2` → `Section2.Project`，含
+`DefaultIcon` / `shell\open\command` / Capabilities），清理旧的 `.stn2`
+UserChoice 让本程序成为默认打开程序，最后 `SHChangeNotify` 刷新资源管理器；
+非 Windows 平台只提示不支持。
+
 JSON 数据结构变更时：改 `services/stn_codec.py`（与涉及的模型）→
-`core/version.py` 的 `STN_FILE_VERSION` +1。2.0 未发布，不做旧文件迁移：
-`file_version` 与代码不一致即拒绝打开（高版本提示升级程序，低版本出自内部预览版）。
+`core/version.py` 的 `STN_FILE_VERSION` +1。2.0 内测期各发布版的结构版本不同
+（alpha.2 写 v2，当前 v5），因此低版本不拒绝：`stn_codec` 按字段兼容读取，
+`project_io.open_project` 经 `last_migration_notice()` 弹提示，说明文件由哪个
+2.0 版本保存、经历了哪些结构变化——只列 `file_version` 之后的项
+（`_STRUCTURE_CHANGES`），v2 文件不会再看到 v1 的“多原则降级”文案。高版本
+仍拒绝（`SchemaTooNewError`）。打开只读不写，保存后才写为当前结构。
 
 打开 1.0 旧版文件走自动转译（`services/stn_migration.py` +
-`project_io.open_legacy_project`）：识别（`stn_format.looks_like_legacy_file`）→
-转译进临时工作库（工程处于“尚未保存”的临时状态）→ 原文件备份到软件数据目录
+`project_io.open_legacy_project`）：按后缀 `.stn` 分派（再用
+`stn_format.looks_like_legacy_file` 校验 1.0 头）→ 转译进临时工作库（工程处于
+“尚未保存”的临时状态）→ 原文件备份到软件数据目录
 `migration_backup` → 界面经 `project_io.last_migration_notice()` 弹提示。
 导入向导（`migrate`）按所选路径写出新文件，两者共用 `build_legacy_database`。
 
@@ -283,7 +300,7 @@ JSON 数据结构变更时：改 `services/stn_codec.py`（与涉及的模型）
   做法、构件公式或面宽表变化时打标记，`project_io.commit()` 成功后统一清缓存；
   普通埋深 / 数量编辑不清，连续点击可复用。
 - **工作库 WAL**：临时 SQLite 工作库使用 `journal_mode=WAL` +
-  `synchronous=NORMAL`，降低每次自动保存的 fsync；正式 `.stn` 文件仍完整写入。
+  `synchronous=NORMAL`，降低每次自动保存的 fsync；正式 `.stn2` 文件仍完整写入。
 - **展示懒加载**：工程量表刷新只写 `expression_outline`，双击 / 右键复制才
   生成主算式和中间量说明（见上节）；悬停不再触发解析。
 - **避免重复断面重建**：`_show_single_detail` 依赖 `load_detail` 同步触发的

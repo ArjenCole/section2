@@ -105,10 +105,10 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "migrate_legacy_project",
-            "把旧版 1.0 .stn 工程迁移为 2.0 的 .stn 格式（需先关闭当前工程；返回迁移报告）。写操作。",
+            "把旧版 1.0 .stn 工程迁移为 2.0 的 .stn2 格式（需先关闭当前工程；返回迁移报告）。写操作。",
             {"type": "object", "properties": {
                 "source_path": {"type": "string"},
-                "target_path": {"type": "string", "description": "默认与源文件同名 .stn"}},
+                "target_path": {"type": "string", "description": "默认与源文件同名 .stn2"}},
              "required": ["source_path"]},
             tool_migrate_legacy_project,
         )

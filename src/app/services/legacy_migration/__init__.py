@@ -16,7 +16,7 @@
 * :func:`detect` —— 是否为 1.0 旧版文件；
 * :func:`parse` —— 1.0 XML → LegacyProject + 解析报告（逐元素容错）；
 * :func:`build_database` —— 解析并写入临时工作库（自动转译共用）；
-* :func:`migrate` —— 解析 + 建库 + 写出新 `.stn`（AI 迁移工具用）；
+* :func:`migrate` —— 解析 + 建库 + 写出新 `.stn2`（AI 迁移工具用）；
 * :func:`backup` —— 原文件备份到软件数据目录（原文件任何情况下不修改）；
 * :class:`MigrationReport` —— 迁移报告（计数 + 分节明细 + 警告 / 跳过）。
 """

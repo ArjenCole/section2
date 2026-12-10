@@ -105,7 +105,7 @@ def test_structure_spec_unit_direct_edit(project) -> None:
     rows = unit_vm.element_rows(unit_id)
     assert rows[0].spec == "圆形雨水检查井 DN1000"
     assert rows[0].unit == "座"
-    # 写回的是“名称 / 单位”参数行（存储载体与 .stn 导出格式不变）
+    # 写回的是“名称 / 单位”参数行（存储载体与 .stn2 导出格式不变）
     element = orm.session().get(type(element), element.id)
     assert [(param.key, param.unit, param.value) for param in element.params] == [
         ("名称", "", "圆形雨水检查井 DN1000"),

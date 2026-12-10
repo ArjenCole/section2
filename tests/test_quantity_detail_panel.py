@@ -23,7 +23,7 @@ _PAGE_HEADERS = ["编号", "类别", "名称", "单位", "数量", "单价", "�
 def _unit_with_two_elements(tmp_path: Path):
     """一个单位工程、两条附属构筑物构件（各带一条定额拆分行）。"""
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "明细表.stn", unit_names=["雨水工程"])
+        NewProjectSpec(path=tmp_path / "明细表.stn2", unit_names=["雨水工程"])
     )
     segment = project_io.segments()[0]
     unit = project_io.units(segment.id)[0]
@@ -239,7 +239,7 @@ def test_collapse_does_not_affect_toolbar_export(qapp, tmp_path) -> None:
 def test_price_edit_does_not_link_across_categories(qapp, tmp_path) -> None:
     """改“回填|中粗砂”的单价，不带动项目名相同但类别不同的“垫层|中粗砂”。"""
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "单价口径.stn", unit_names=["雨水工程"])
+        NewProjectSpec(path=tmp_path / "单价口径.stn2", unit_names=["雨水工程"])
     )
     segment = project_io.segments()[0]
     unit = project_io.units(segment.id)[0]

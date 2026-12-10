@@ -287,7 +287,7 @@ class UndoStack:
     def reset(self, data: dict, *, saved: bool = True) -> None:
         """初始化栈（新建 / 打开工程后）：当前内容是不可撤销的基线快照。
 
-        ``saved=True``（打开已有 `.stn`）：基线同时记为已保存点，从无星号
+        ``saved=True``（打开已有 `.stn2`）：基线同时记为已保存点，从无星号
         开始；``saved=False``（新建临时工程 / 1.0 转译——内容尚未保存到任何
         文件）：不设保存点，:attr:`is_dirty` 从一开始就是 True，标题带 *
         直到显式保存。

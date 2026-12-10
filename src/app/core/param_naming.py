@@ -5,7 +5,7 @@
 ``element_param.key`` 只存参数名、``unit`` 列存单位。本模块：
 
 * :func:`split_param_key` —— 旧键 → (参数名, 单位)，迁移与构件库共用；
-* :func:`join_param_key` —— (参数名, 单位) → 旧键（.stn 导出仍要旧格式）；
+* :func:`join_param_key` —— (参数名, 单位) → 旧键（.stn2 导出仍要旧格式）；
 * 图集参数（工作面加宽 a / 垫层厚 C1 / 基础厚 C2）的固定名称与单位，
   计算引擎按这两个名字取用户覆盖值，
   :data:`ATLAS_PARAM_CATEGORIES` 决定各构件类别显示哪几行。

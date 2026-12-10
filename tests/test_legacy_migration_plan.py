@@ -786,8 +786,8 @@ def test_legacy_meta_roundtrip(tmp_path: Path) -> None:
             ["PF1"],
         ),
     )
-    legacy_migration.migrate(source, tmp_path / "out.stn")
-    project_io.open_project(tmp_path / "out.stn")
+    legacy_migration.migrate(source, tmp_path / "out.stn2")
+    project_io.open_project(tmp_path / "out.stn2")
     try:
         from sqlalchemy import select
 

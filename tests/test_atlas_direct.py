@@ -9,7 +9,7 @@
 * ``""``：旧数据 / 无图集行，维持旧口径（iD/oD 直取样式、t 反算）。
 
 覆盖四条链路：图集行 → direct 映射；双击插入 → 第三值补齐 + 直取对带进条目；
-计算表达式基本参数页的直取 / 反算标注；.stn 往返保留标记。
+计算表达式基本参数页的直取 / 反算标注；.stn2 往返保留标记。
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def test_pipe_direct_labels_cover_all_marks() -> None:
 def _project_with_unit(tmp_path: Path):
     project_io.new_project(
         NewProjectSpec(
-            path=tmp_path / "直取对.stn",
+            path=tmp_path / "直取对.stn2",
             project_name="直取对",
             segment_names=["标段一"],
             unit_names=["雨水工程"],
@@ -297,11 +297,11 @@ def test_presentation_legacy_pipe_keeps_old_forms(tmp_path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# .stn 往返：直取对标记随工程文件保留
+# .stn2 往返：直取对标记随工程文件保留
 # --------------------------------------------------------------------------- #
 def test_stn_roundtrip_keeps_direct(tmp_path) -> None:
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "往返.stn", project_name="往返", unit_names=["雨水工程"])
+        NewProjectSpec(path=tmp_path / "往返.stn2", project_name="往返", unit_names=["雨水工程"])
     )
     unit = project_io.units(project_io.segments()[0].id)[0]
     element = unit_vm.create_element(unit.id, category=1, name="PE管", depth="3", amount="1")

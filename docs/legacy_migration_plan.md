@@ -247,7 +247,7 @@ src/app/services/legacy_migration/
   ↓
 生成迁移报告（§8）
   ↓
-写临时工作库 / 另存为 .stn
+写临时工作库 / 另存为 .stn2
 ```
 
 关键原则：
@@ -861,7 +861,7 @@ re.sub(r"(?<=\s)Dn(?=\d)", "DN", key)
    - 现有 2.0 测试全部通过；新增可选字段导致的 JSON 形状断言差异需逐条确认，但算量/UI 行为断言不得改变；
    - 正常 2.0 工程保存/重开后，`raw_key` 为空、`legacy_meta` 为空、`source` 原样，算量/汇总/导出结果与改动前一致；
    - 2.0 启动、正常打开/保存/计算/汇总/导出路径不 import `legacy_migration`；
-   - 迁移后的 `.stn` 由 `open_project` 正常打开，不出现“迁移文件”分支、不弹迁移提示；
+   - 迁移后的 `.stn2` 由 `open_project` 正常打开，不出现“迁移文件”分支、不弹迁移提示；
    - `compute_structure` / `summary` / `unit_vm` 中没有 `if migrated` / `if legacy_meta` 分支，只有通用的可选字段处理。
 
 ---

@@ -24,7 +24,7 @@ from app.viewmodels import unit_vm
 @pytest.fixture()
 def one_unit_project(tmp_path):
     """一个单位工程的临时工程，返回 unit。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "来源粘贴.stn", unit_names=["雨水"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "来源粘贴.stn2", unit_names=["雨水"]))
     return project_io.units(project_io.segments()[0].id)[0]
 
 

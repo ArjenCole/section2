@@ -17,7 +17,7 @@ from app.services.project_io import NewProjectSpec
 def project_with_element(tmp_path):
     """一个带默认围护/地基原则的工程 + 一条 Dn1200 直埋混凝土管。"""
     spec = NewProjectSpec(
-        path=tmp_path / "断面工程.stn",
+        path=tmp_path / "断面工程.stn2",
         project_name="断面工程",
         unit_names=["雨水工程"],
     )
@@ -251,7 +251,7 @@ def test_view_renders_offscreen(qapp, project_with_element) -> None:
 
 
 def test_scene_without_principle(qapp, tmp_path) -> None:
-    spec = NewProjectSpec(path=tmp_path / "无原则.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / "无原则.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     from app.viewmodels import unit_vm
 
@@ -408,7 +408,7 @@ def test_walk_layers_sided_stops_on_zero_height_level() -> None:
 
 def test_build_scene_reports_walk_problem(tmp_path) -> None:
     """围护分级高度异常时，断面构建返回提示而不是卡死。"""
-    spec = NewProjectSpec(path=tmp_path / "异常分级.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / "异常分级.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     from app.core.models import base as orm
     from app.core.models.models import PcpEnclosure
@@ -451,7 +451,7 @@ def test_group_left_slope_platform_opens_outward(tmp_path) -> None:
     from app.viewmodels import unit_vm
     from app.views.panels.section_view import _build_group_scene
 
-    spec = NewProjectSpec(path=tmp_path / "合槽平台.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / "合槽平台.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     unit_id = project_io.units(project_io.segments()[0].id)[0].id
 
@@ -515,7 +515,7 @@ def _group_pair_fixture(tmp_path, name: str, depth2: str = "4", dn2: int = 800):
     """双管合槽（浅 3m dn600 + 深/异径右管），返回 (group, e1, e2)。"""
     from app.viewmodels import unit_vm
 
-    spec = NewProjectSpec(path=tmp_path / f"{name}.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / f"{name}.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     unit_id = project_io.units(project_io.segments()[0].id)[0].id
     e1 = unit_vm.create_element(
@@ -623,7 +623,7 @@ def test_expression_dialog_group_member_chord_and_placement(qapp, tmp_path) -> N
     )
     from app.views.panels import section_view
 
-    spec = NewProjectSpec(path=tmp_path / "三管合槽标注.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / "三管合槽标注.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     unit_id = project_io.units(project_io.segments()[0].id)[0].id
     ids = []
@@ -860,7 +860,7 @@ def test_expression_dialog_single_annotation_stays_right(qapp, tmp_path) -> None
     from app.viewmodels import unit_vm
     from app.views.dialogs.expression_detail_dialog import ExpressionDetailDialog
 
-    spec = NewProjectSpec(path=tmp_path / "宽断面标注.stn", unit_names=["雨水工程"])
+    spec = NewProjectSpec(path=tmp_path / "宽断面标注.stn2", unit_names=["雨水工程"])
     project_io.new_project(spec)
     unit_id = project_io.units(project_io.segments()[0].id)[0].id
     element = unit_vm.create_element(

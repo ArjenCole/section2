@@ -1,7 +1,7 @@
 """构件库（元素模板库）：读取带图集快照的 ``EleInventory.json``。
 
 旧版主窗体左下角构件库 = mscInventory.Elei（``bin\\Debug\\Inventory\\EleInventory.stn``），
-与工程 .stn 同为 XML，只有管材名称与旧参数。新版把它离线快照成 JSON 资产
+与 1.0 工程 .stn 同为 XML，只有管材名称与旧参数。新版把它离线快照成 JSON 资产
 （见 ``scripts/build_element_inventory.py``）：每个模板带上
 
 * 每根管的 **管材类别**（``cat``）、**图集直取对**（``direct``：图集行直接

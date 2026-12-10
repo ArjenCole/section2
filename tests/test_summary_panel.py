@@ -30,7 +30,7 @@ def panel(qapp, tmp_path):
     """两个标段 × 两个单位工程的工程，返回装好工程根行的汇总页控制器。"""
     project_io.new_project(
         NewProjectSpec(
-            path=tmp_path / "汇总表.stn",
+            path=tmp_path / "汇总表.stn2",
             project_name="示例工程",
             segment_names=["一标段", "二标段"],
             unit_names=["雨水工程", "污水工程"],

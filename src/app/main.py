@@ -2,9 +2,10 @@
 
 用法：
 
-    .venv\\Scripts\\python.exe src\\app\\main.py [工程文件.stn]
+    .venv\\Scripts\\python.exe src\\app\\main.py [工程文件.stn2]
 
-启动参数可带一个 .stn 路径，直接打开该工程。
+启动参数可带一个 .stn2 路径，直接打开该工程；带 .stn 则按 1.0 旧版文件
+自动转译。
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from app.core.version import (  # noqa: E402
     APP_ORG_NAME,
     APP_TITLE_NAME,
     APP_VERSION,
+    LEGACY_PROJECT_SUFFIX,
     PROJECT_SUFFIX,
 )
 from app.resources.qss.theme import apply_initial_theme  # noqa: E402
@@ -121,7 +123,9 @@ def _project_from_args(argv: list[str]) -> str | None:
     for argument in argv[1:]:
         if argument.startswith("-"):
             continue
-        if argument.lower().endswith(PROJECT_SUFFIX) or Path(argument).exists():
+        if argument.lower().endswith(
+            (PROJECT_SUFFIX, LEGACY_PROJECT_SUFFIX)
+        ) or Path(argument).exists():
             return argument
     return None
 

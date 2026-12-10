@@ -18,7 +18,7 @@ from app.viewmodels import unit_vm
 @pytest.fixture()
 def two_unit_project(tmp_path):
     """两个单位工程的临时工程，返回 (unit_a, unit_b)。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "剪贴板.stn", unit_names=["雨水", "污水"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "剪贴板.stn2", unit_names=["雨水", "污水"]))
     units = project_io.units(project_io.segments()[0].id)
     return units[0], units[1]
 
@@ -40,7 +40,7 @@ def multi_enclosure_project(tmp_path):
     from app.core.models.models import PcpEnclosure
 
     project_io.new_project(
-        NewProjectSpec(path=tmp_path / "多原则.stn", unit_names=["u"], enclosure_name="围护A")
+        NewProjectSpec(path=tmp_path / "多原则.stn2", unit_names=["u"], enclosure_name="围护A")
     )
     unit = project_io.units(project_io.segments()[0].id)[0]
     orm.session().add(PcpEnclosure(name="围护B", order_no=1))
@@ -739,7 +739,7 @@ def test_format_painter_syncs_four_principles(qapp, tmp_path) -> None:
         PcpWidth,
     )
 
-    project_io.new_project(NewProjectSpec(path=tmp_path / "刷.stn", unit_names=["u"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "刷.stn2", unit_names=["u"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     session = orm.session()
     session.add_all(
@@ -796,7 +796,7 @@ def test_format_painter_multi_select_one_shot(qapp, tmp_path) -> None:
     """选中多条目标：一次生效刷全部选中构件，然后自动退出（不再连续刷）。"""
     from app.core.models.models import Element, PcpEnclosure, PcpFoundation, PcpPrecipitation, PcpWidth
 
-    project_io.new_project(NewProjectSpec(path=tmp_path / "刷多.stn", unit_names=["u"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "刷多.stn2", unit_names=["u"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     orm.session().add_all(
         [
@@ -832,7 +832,7 @@ def test_format_painter_multi_select_one_shot(qapp, tmp_path) -> None:
 
 def test_format_painter_requires_source(qapp, tmp_path) -> None:
     """没有选中构件时开启格式刷：提示并自动弹起（信号 False）。"""
-    project_io.new_project(NewProjectSpec(path=tmp_path / "空.stn", unit_names=["u"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "空.stn2", unit_names=["u"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     panel = _panel_for(qapp, unit)
     received: list[bool] = []
@@ -895,7 +895,7 @@ def test_format_painter_copies_lr_format(qapp, tmp_path) -> None:
     """左右分设样板：格式刷把分设格式整体复制（占位 / 左右原则 / 支撑勾选）。"""
     from app.core.models.models import Element, LR_PE_TEXT, PcpEnclosure
 
-    project_io.new_project(NewProjectSpec(path=tmp_path / "刷分设.stn", unit_names=["u"]))
+    project_io.new_project(NewProjectSpec(path=tmp_path / "刷分设.stn2", unit_names=["u"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     orm.session().add_all([PcpEnclosure(name="围护A", order_no=0), PcpEnclosure(name="围护B", order_no=1)])
     project_io.commit()

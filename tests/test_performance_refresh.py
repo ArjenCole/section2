@@ -35,7 +35,7 @@ from conftest import make_element
 
 @pytest.fixture()
 def project(tmp_path: Path) -> Path:
-    path = project_io.new_project(NewProjectSpec(path=tmp_path / "性能.stn", unit_names=["雨水工程"]))
+    path = project_io.new_project(NewProjectSpec(path=tmp_path / "性能.stn2", unit_names=["雨水工程"]))
     unit = project_io.units(project_io.segments()[0].id)[0]
     for index in range(4):
         make_element(f"管{index}", depth="3", amount="10")
@@ -90,7 +90,7 @@ def test_dump_round_trip_survives_compact_body(project: Path) -> None:
 
     document_path = project
     project_io.close_project()
-    copy_path = document_path.with_name("roundtrip.stn")
+    copy_path = document_path.with_name("roundtrip.stn2")
     shutil.copy(document_path, copy_path)
     project_io.open_project(copy_path)
     session = orm.session()

@@ -33,7 +33,7 @@ from app.viewmodels import unit_vm
 
 def _make_project(tmp_path: Path, name: str = "测试工程") -> Path:
     spec = NewProjectSpec(
-        path=tmp_path / f"{name}.stn",
+        path=tmp_path / f"{name}.stn2",
         project_name=name,
         project_index="T-001",
         author="测试员",
@@ -123,7 +123,7 @@ def test_reopen_keeps_everything(tmp_path: Path) -> None:
 
 
 def test_commit_is_autosave(tmp_path: Path) -> None:
-    """每次修改都 commit 落盘：工程文件（.stn JSON）里应能读到最新数据。"""
+    """每次修改都 commit 落盘：工程文件（.stn2 JSON）里应能读到最新数据。"""
     path = _make_project(tmp_path)
     unit = project_io.units(project_io.segments()[0].id)[0]
     unit_vm.create_element(unit.id, name="落盘检查")
@@ -195,7 +195,7 @@ def test_release_lock_keeps_others_lock(tmp_path: Path) -> None:
 
 
 def test_lock_is_office_style_owner_file_and_hidden_on_windows(tmp_path: Path) -> None:
-    """锁文件用 Office 同款 ``~$工程文件.stn``；Windows 上设为隐藏。"""
+    """锁文件用 Office 同款 ``~$工程文件.stn2``；Windows 上设为隐藏。"""
     path = _make_project(tmp_path)
     lock = lock_path(path)
 
@@ -292,18 +292,18 @@ def test_backup_on_first_change_and_on_save(tmp_path: Path) -> None:
     folder = backup_dir(path)
     unit = project_io.units(project_io.segments()[0].id)[0]
 
-    assert not list(folder.glob("*.stn"))
+    assert not list(folder.glob("*.stn2"))
 
     unit_vm.create_element(unit.id, name="第一次修改")  # 本次打开后的首次修改 → 备份 1 份
-    first = list(folder.glob("*.stn"))
+    first = list(folder.glob("*.stn2"))
     assert len(first) == 1
     assert first[0].name.startswith(f"{path.stem}_")
 
     unit_vm.create_element(unit.id, name="第二次修改")  # 不再重复备份
-    assert len(list(folder.glob("*.stn"))) == 1
+    assert len(list(folder.glob("*.stn2"))) == 1
 
     project_io.save()  # 显式保存 → 再备份一份
-    assert len(list(folder.glob("*.stn"))) == 2
+    assert len(list(folder.glob("*.stn2"))) == 2
 
 
 def test_backup_goes_to_app_data_dir_not_project_dir(tmp_path: Path) -> None:
@@ -315,13 +315,13 @@ def test_backup_goes_to_app_data_dir_not_project_dir(tmp_path: Path) -> None:
     assert not (tmp_path / "Backup").exists()
     folder = backup_dir(path)
     assert folder.parent == app_data_dir() / "Backup"
-    assert len(list(folder.glob("*.stn"))) == 1
+    assert len(list(folder.glob("*.stn2"))) == 1
 
 
 def test_backup_folders_are_keyed_by_project_path(tmp_path: Path) -> None:
     """不同目录下的同名工程各用各的备份目录，互不覆盖、互不清理。"""
-    first = backup_dir(tmp_path / "甲" / "同名工程.stn")
-    second = backup_dir(tmp_path / "乙" / "同名工程.stn")
+    first = backup_dir(tmp_path / "甲" / "同名工程.stn2")
+    second = backup_dir(tmp_path / "乙" / "同名工程.stn2")
 
     assert first != second
     assert first.parent == second.parent == app_data_dir() / "Backup"
@@ -335,10 +335,10 @@ def test_backup_keeps_only_n(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     for index in range(5):
         project_io.create_backup()
         # 文件名带秒级时间戳，避免同名覆盖影响计数
-        target = sorted(folder.glob("*.stn"))[-1]
+        target = sorted(folder.glob("*.stn2"))[-1]
         target.rename(folder / f"{path.stem}_250101_00000{index}{path.suffix}")
 
-    remaining = sorted(folder.glob("*.stn"))
+    remaining = sorted(folder.glob("*.stn2"))
     assert len(remaining) == 3
     assert [item.name for item in remaining] == [
         f"{path.stem}_250101_000002{path.suffix}",
@@ -351,7 +351,7 @@ def test_backup_content_is_readable_project(tmp_path: Path) -> None:
     path = _make_project(tmp_path)
     unit = project_io.units(project_io.segments()[0].id)[0]
     unit_vm.create_element(unit.id, name="备份内容")
-    backup = sorted(backup_dir(path).glob("*.stn"))[0]
+    backup = sorted(backup_dir(path).glob("*.stn2"))[0]
 
     project_io.close_project()
     project_io.open_project(backup)
@@ -367,7 +367,7 @@ def test_save_as_moves_lock_and_keeps_data(tmp_path: Path) -> None:
     unit = project_io.units(project_io.segments()[0].id)[0]
     unit_vm.create_element(unit.id, name="另存前")
 
-    target = tmp_path / "另存为" / "副本.stn"
+    target = tmp_path / "另存为" / "副本.stn2"
     saved = project_io.save_as(target)
 
     assert saved == target
@@ -464,6 +464,46 @@ def test_file_version_older_is_upgraded(tmp_path: Path) -> None:
         project_io.close_project()
 
 
+def test_file_version_2_notice_is_structure_upgrade_only(tmp_path: Path) -> None:
+    """v2 文件（2.0 内测版 alpha.2 保存）打开：提示结构升级，不再提多原则降级。
+
+    结构版本与程序版本不是一回事：v2 起已没有多围护/多地基引用，把 v1 的
+    “按主原则降级”文案弹给 v2 文件，会让人误以为打开的是 1.0 文件。
+    """
+    path = _make_project(tmp_path)
+    project_io.close_project()
+
+    data = stn_format.load_stn(path).data
+    data["file_version"] = 2
+    data["app_version"] = "2.0.0-alpha.2"
+    stn_format.write_stn(path, data)
+
+    project_io.open_project(path)
+    try:
+        notice = project_io.last_migration_notice()
+        assert "file_version 2" in notice
+        assert "2.0.0-alpha.2" in notice  # 说清是哪个 2.0 版本保存的
+        assert "多围护" not in notice  # v2 没有多原则，不该再提
+        assert "面宽" in notice  # v4 的结构变化
+        assert "降水" in notice  # v5 的结构变化
+        assert project_io.last_migration_title() == "工程文件结构已升级"
+    finally:
+        project_io.close_project()
+
+
+def test_current_version_has_no_notice(tmp_path: Path) -> None:
+    """当前结构版本的文件：不弹提示，标题也为空。"""
+    path = _make_project(tmp_path)
+    project_io.close_project()
+
+    project_io.open_project(path)
+    try:
+        assert project_io.last_migration_notice() == ""
+        assert project_io.last_migration_title() == ""
+    finally:
+        project_io.close_project()
+
+
 def test_precipitation_measures_upgrade_from_well_columns(tmp_path: Path) -> None:
     """v4 及更早的 .stn：降水是五个固定列（"深度|间隔|侧数"）→ 措施行 + 默认公式。
 
@@ -550,7 +590,7 @@ def test_not_a_project_file_is_rejected(tmp_path: Path) -> None:
         project_io.open_project(bogus)
     assert not project_io.is_open()
 
-    # 伪装成 .stn 的 SQLite 库（旧 stn2 时代的文件）也不是有效工程文件
+    # 伪装成 .stn 的 SQLite 库（旧 stn2 时代的文件）也不是有效 1.0 工程文件
     import sqlite3
 
     fake = tmp_path / "旧版库.stn"
@@ -597,9 +637,10 @@ def test_open_legacy_file_converts_to_transient(tmp_path: Path) -> None:
     assert "转译" in notice
     assert str(backups[0]) in notice
     assert "另存为" in notice
+    assert project_io.last_migration_title() == "已转译旧版工程"
 
     # 未保存状态下首次保存 → 另存为新路径，数据完整；原 1.0 文件依旧未动
-    target = tmp_path / "转译后保存.stn"
+    target = tmp_path / "转译后保存.stn2"
     project_io.save_as(target)
     assert project_io.current_path() == target
     project_io.close_project()
@@ -643,6 +684,58 @@ def test_open_missing_file(tmp_path: Path) -> None:
         project_io.open_project(tmp_path / "不存在.stn")
 
 
+def test_new_project_and_save_as_force_stn2(tmp_path: Path) -> None:
+    """2.0 新建 / 另存为只写 .stn2：用户输入 .stn 也自动改成 .stn2。"""
+    requested = tmp_path / "输入了旧后缀.stn"
+    created = project_io.new_project(
+        NewProjectSpec(path=requested, unit_names=["雨水工程"])
+    )
+
+    assert created == tmp_path / "输入了旧后缀.stn2"
+    assert created is not None and created.exists()
+    assert not requested.exists()  # 绝不能把 2.0 内容写成 .stn
+
+    saved = project_io.save_as(tmp_path / "另存也写旧后缀.stn")
+    assert saved == tmp_path / "另存也写旧后缀.stn2"
+    assert saved.exists()
+    assert project_io.current_path() == saved
+
+
+def test_open_stn_with_2_0_content_is_rejected(tmp_path: Path) -> None:
+    """内测阶段用 .stn 保存的 2.0 文件不再兼容：按 .stn = 1.0 的规则拒绝。
+
+    1.0 迁移器会把没有旧节点的 2.0 XML 读成空工程；这里必须在进入迁移器前
+    拦住，避免静默丢数据。
+    """
+    source = _make_project(tmp_path)
+    project_io.close_project()
+    legacy_suffix = tmp_path / "内测版工程.stn"
+    legacy_suffix.write_bytes(source.read_bytes())
+
+    with pytest.raises(ProjectIoError) as excinfo:
+        project_io.open_project(legacy_suffix)
+
+    message = str(excinfo.value)
+    assert ".stn" in message
+    assert "不再兼容" in message
+    assert not project_io.is_open()
+
+
+def test_open_stn2_with_legacy_content_is_rejected(tmp_path: Path) -> None:
+    """后缀是 .stn2 但内容其实是 1.0：提示改回 .stn，不按 2.0 硬解析。"""
+    import shutil
+
+    sample = next(iter(sorted((Path(__file__).parent / "fixtures" / "legacy").glob("*.stn"))))
+    wrong_suffix = tmp_path / "旧版改了后缀.stn2"
+    shutil.copy2(sample, wrong_suffix)
+
+    with pytest.raises(ProjectIoError) as excinfo:
+        project_io.open_project(wrong_suffix)
+
+    assert "改为 .stn" in str(excinfo.value)
+    assert not project_io.is_open()
+
+
 def test_new_project_overwrites_existing(tmp_path: Path) -> None:
     path = _make_project(tmp_path)
     project_io.close_project()
@@ -683,7 +776,7 @@ def test_transient_first_save_promotes_to_real_file(tmp_path: Path) -> None:
     temp_path = orm.working_path()
     assert temp_path is not None and temp_path.exists()
 
-    target = tmp_path / "首次保存.stn"
+    target = tmp_path / "首次保存.stn2"
     saved = project_io.save_as(target)
 
     assert saved == target
@@ -716,7 +809,7 @@ def test_transient_switching_to_open_keeps_data(tmp_path: Path) -> None:
     assert element is not None
     temp_path = orm.working_path()
 
-    target = tmp_path / "带数据临时工程.stn"
+    target = tmp_path / "带数据临时工程.stn2"
     project_io.save_as(target)
     project_io.close_project()
     project_io.open_project(target)

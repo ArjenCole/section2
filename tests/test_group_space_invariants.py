@@ -20,7 +20,7 @@ def project(tmp_path):
 
     project_io.new_project(
         NewProjectSpec(
-            path=tmp_path / "fuzz.stn",
+            path=tmp_path / "fuzz.stn2",
             project_name="fuzz",
             segment_names=["标段一"],
             unit_names=["雨水工程"],
