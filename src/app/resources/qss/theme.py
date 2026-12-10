@@ -223,6 +223,14 @@ QFrame#FramelessTitleBar {
     border-top-right-radius: 8px;
 }
 QLabel#TitleBarIcon { color: $primary; font-weight: 700; font-size: 15px; background: transparent; padding: 0 2px 0 0; }
+/* 标题栏中段的当前文件名：菜单栏右侧居中，与菜单文字同层级但更醒目 */
+QLabel#TitleBarFileName {
+    background: transparent;
+    color: $text_primary;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 0 12px;
+}
 QToolButton#WindowBtn {
     background: transparent;
     border: none;

@@ -151,8 +151,52 @@ def _make_window_icon(kind: str, color: str):
     return QIcon(pixmap)
 
 
+class _TitleBarFileName(QLabel):
+    """标题栏中段的当前文件名（未保存时带 * 前缀）。
+
+    文字居中，超出可用宽度时用省略号截断；鼠标事件穿透到标题栏，否则
+    中段这一大片空白会吃掉拖动窗口 / 双击最大化的鼠标操作。
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("TitleBarFileName")
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        # 宽度完全由布局分配（Ignored）：长文件名不许把标题栏撑出窗宽
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+        self._full_text = ""
+
+    def file_name(self) -> str:
+        """完整文件名（含未保存星号），不受界面上的省略号影响。"""
+        return self._full_text
+
+    def set_file_name(self, name: str) -> None:
+        self._full_text = name or ""
+        self._apply_elided_text()
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt 命名
+        # QLabel 默认按文字宽给最小宽；这里只保留高度，宽度交给 QSizePolicy
+        return QSize(0, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._apply_elided_text()
+
+    def _apply_elided_text(self) -> None:
+        text = self._full_text
+        width = self.contentsRect().width()
+        if text and width > 0:
+            text = self.fontMetrics().elidedText(
+                text, Qt.TextElideMode.ElideMiddle, width
+            )
+        super().setText(text)
+
+
 class FramelessTitleBar(QFrame):
-    """无边框窗口的自绘标题栏：应用标识 + 菜单栏 + 最小化/最大化/关闭。"""
+    """无边框窗口的自绘标题栏：应用标识 + 菜单栏 + 文件名 + 最小化/最大化/关闭。"""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -186,9 +230,12 @@ class FramelessTitleBar(QFrame):
         self._menu_bar.setObjectName("TitleBarMenuBar")
         self._menu_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
 
+        # 当前文件名：菜单栏右侧的剩余空间里居中（stretch=1 吃掉全部空隙）
+        self._file_label = _TitleBarFileName(self)
+
         layout.addWidget(self._icon_label, alignment=Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self._menu_bar, alignment=Qt.AlignmentFlag.AlignVCenter)
-        layout.addStretch()
+        layout.addWidget(self._file_label, 1)
 
         self._btn_min = _WindowButton("minimize", self)
         self._btn_max = _WindowButton("maximize", self)
@@ -209,6 +256,15 @@ class FramelessTitleBar(QFrame):
     def menu_bar(self) -> QMenuBar:
         """供 MainWindow 填充菜单。"""
         return self._menu_bar
+
+    @property
+    def file_name(self) -> str:
+        """标题栏中段显示的完整文件名（含未保存星号；未开工程为空串）。"""
+        return self._file_label.file_name()
+
+    def set_file_name(self, name: str) -> None:
+        """更新标题栏中段的文件名；传空串表示当前没有打开工程。"""
+        self._file_label.set_file_name(name)
 
     def refresh_theme(self, colors) -> None:
         self._btn_min.set_colors(colors.text_secondary, colors.text_primary)
@@ -1097,6 +1153,7 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         path_hint = ""
+        file_name = ""
         if not project_io.is_open():
             # 未开工程：标题就是应用名本身——Qt 会把 applicationDisplayName
             # （Section2）追加到窗口标题后，标题已含本名时不再追加，任务栏
@@ -1113,10 +1170,13 @@ class MainWindow(QMainWindow):
                 else suggested_file_name(project_io.project_name())
             )
             title = f"{'*' if undo_stack.is_dirty() else ''}{name}"
+            # 标题栏中段与窗口标题同源：同一份文件名 + 星号
+            file_name = title
             # 状态栏已移除：工程路径改挂在标题提示上，信息不丢
             path_hint = str(path) if path else "（尚未保存到文件）"
         self.setWindowTitle(title)
         if self._title_bar is not None:  # mac 上标题只由系统菜单栏/红绿灯行呈现
+            self._title_bar.set_file_name(file_name)
             self._title_bar.setToolTip(f"{title}\n{path_hint}" if path_hint else title)
 
     def _refresh_recent_menu(self) -> None:

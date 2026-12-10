@@ -8,18 +8,28 @@
   且从一开始就带 * 星号（无保存点即脏），显式保存后消失；
 * 打开的工程距已保存点有修改时标题加 * 前缀，显式保存（界面 / AI 保存同一条
   project_saved 广播）后清掉；
-* 撤销回已保存点内容星号自动消失（is_dirty 按内容比较，brackets2 同款）。
+* 撤销回已保存点内容星号自动消失（is_dirty 按内容比较，brackets2 同款）；
+* 自绘标题栏中段（菜单栏右侧居中）同步显示同一份文件名与星号，未开工程留空，
+  超长文件名界面省略但完整名称可查。
 """
 
 from __future__ import annotations
 
 import app  # noqa: F401  # ICU 预加载必须先于 PySide6
 
+import pytest
+
 from app.core.event_bus import bus
 from app.services import project_io
 from app.services import undo as undo_stack
 from app.services.project_io import NewProjectSpec
 from app.views.main_window import MainWindow
+from app.views.widgets.mac_window import is_mac
+
+#: mac 保留系统原生标题栏（menuBar 在系统菜单栏），没有自绘文件名区域
+_requires_custom_title_bar = pytest.mark.skipif(
+    is_mac(), reason="mac 用系统原生标题栏，不自绘文件名"
+)
 
 
 def _open_window_with_project(qapp, path) -> MainWindow:
@@ -127,3 +137,74 @@ def test_window_title_transient_project_uses_suggested_name(qapp) -> None:
         if window is not None:
             window.close()
         qapp.processEvents()
+
+
+@_requires_custom_title_bar
+def test_title_bar_shows_file_name_with_dirty_star(qapp, project) -> None:
+    """标题栏中段与窗口标题同源：显示文件名，未保存时同样加 * 前缀。"""
+    window = _open_window_with_project(qapp, project)
+    try:
+        assert window._title_bar is not None
+        assert window._title_bar.file_name == "测试工程.stn2"
+
+        project_io.update_basic_info(author="张三")
+        assert window._title_bar.file_name == "*测试工程.stn2"
+
+        project_io.save()
+        bus().project_saved.emit(str(project))
+        qapp.processEvents()
+        assert window._title_bar.file_name == "测试工程.stn2"
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+@_requires_custom_title_bar
+def test_title_bar_file_name_empty_without_project(qapp) -> None:
+    """未开工程时标题栏中段留空（应用名仍由窗口标题承担）。"""
+    window = MainWindow()
+    try:
+        assert window._title_bar is not None
+        assert window._title_bar.file_name == ""
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+@_requires_custom_title_bar
+def test_title_bar_file_name_centered_right_of_menu(qapp, project) -> None:
+    """文件名控件位于菜单栏右侧，文字居中，并吃掉该段剩余宽度。"""
+    from PySide6.QtCore import Qt
+
+    window = _open_window_with_project(qapp, project)
+    try:
+        window.resize(1200, 800)
+        qapp.processEvents()
+        bar = window._title_bar
+        assert bar is not None
+        label = bar._file_label
+        assert label.isVisible()
+        assert label.width() > 0
+        assert label.geometry().left() >= bar.menu_bar.geometry().right()
+        assert label.alignment() & Qt.AlignmentFlag.AlignHCenter
+        # 居中在“菜单栏右缘 ~ 窗口按钮左缘”之间：控件中心明显偏向窗体右半
+        assert label.geometry().center().x() > window.width() / 2
+    finally:
+        window.close()
+        qapp.processEvents()
+
+
+def test_title_bar_file_name_elides_long_names(qapp) -> None:
+    """文件名过长时界面用省略号截断，完整名称仍可从 file_name 取到。"""
+    from app.views.main_window import _TitleBarFileName
+
+    label = _TitleBarFileName()
+    try:
+        long_name = "一个非常非常长的单位工程文件名.stn2"
+        label.resize(80, 24)
+        label.set_file_name(long_name)
+        assert label.file_name() == long_name
+        assert "…" in label.text()
+        assert label.text() != long_name
+    finally:
+        label.deleteLater()
