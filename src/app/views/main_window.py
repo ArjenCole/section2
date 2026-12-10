@@ -156,6 +156,9 @@ class _TitleBarFileName(QLabel):
 
     文字居中，超出可用宽度时用省略号截断；鼠标事件穿透到标题栏，否则
     中段这一大片空白会吃掉拖动窗口 / 双击最大化的鼠标操作。
+
+    几何位置由 :class:`FramelessTitleBar` 手工摆放（不参与标题栏布局）：
+    文件名要按**整个标题栏宽度**居中，而不是在菜单栏右侧的剩余空间里居中。
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -164,9 +167,9 @@ class _TitleBarFileName(QLabel):
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        # 宽度完全由布局分配（Ignored）：长文件名不许把标题栏撑出窗宽
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setMinimumWidth(0)
+        # 左右内边距放在代码里（而不是 QSS padding）：preferred_width 与
+        # contentsRect 都用得到，代码里设才拿得准
+        self.setContentsMargins(12, 0, 12, 0)
         self._full_text = ""
 
     def file_name(self) -> str:
@@ -177,9 +180,14 @@ class _TitleBarFileName(QLabel):
         self._full_text = name or ""
         self._apply_elided_text()
 
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt 命名
-        # QLabel 默认按文字宽给最小宽；这里只保留高度，宽度交给 QSizePolicy
-        return QSize(0, super().minimumSizeHint().height())
+    def preferred_width(self) -> int:
+        """完整文件名一行显示所需宽度（含左右内边距）。"""
+        margins = self.contentsMargins()
+        return (
+            self.fontMetrics().horizontalAdvance(self._full_text)
+            + margins.left()
+            + margins.right()
+        )
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
         super().resizeEvent(event)
@@ -230,12 +238,13 @@ class FramelessTitleBar(QFrame):
         self._menu_bar.setObjectName("TitleBarMenuBar")
         self._menu_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
 
-        # 当前文件名：菜单栏右侧的剩余空间里居中（stretch=1 吃掉全部空隙）
+        # 当前文件名：不进布局，由 _layout_file_name 按整个标题栏宽度居中
         self._file_label = _TitleBarFileName(self)
+        self._file_label.hide()
 
         layout.addWidget(self._icon_label, alignment=Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self._menu_bar, alignment=Qt.AlignmentFlag.AlignVCenter)
-        layout.addWidget(self._file_label, 1)
+        layout.addStretch()
 
         self._btn_min = _WindowButton("minimize", self)
         self._btn_max = _WindowButton("maximize", self)
@@ -265,12 +274,50 @@ class FramelessTitleBar(QFrame):
     def set_file_name(self, name: str) -> None:
         """更新标题栏中段的文件名；传空串表示当前没有打开工程。"""
         self._file_label.set_file_name(name)
+        self._layout_file_name()
+
+    def _layout_file_name(self) -> None:
+        """把文件名摆到整个标题栏的水平中心。
+
+        文件名不参与布局（布局里只有 logo + 菜单 + 弹性空白 + 窗口按钮），
+        因此中心点可以直接取标题栏宽度的一半；宽度只取文字实宽，再夹到
+        「菜单栏右缘 ~ 窗口按钮左缘」之间，长文件名不会压住菜单或按钮。
+        """
+        label = self._file_label
+        if not label.file_name():
+            label.hide()
+            return
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        spacing = layout.spacing() if layout is not None else 8
+        left = self._menu_bar.geometry().right() + 1 + spacing
+        right = self.width() - 1
+        if not self._btn_min.isHidden():
+            right = self._btn_min.geometry().left() - spacing
+        available = right - left
+        if available <= 0:
+            label.hide()
+            return
+        width = min(label.preferred_width(), available)
+        # 以标题栏中心为目标；空间不够时贴到可用区左/右，绝不压住菜单/按钮
+        x = (self.width() - width) // 2
+        x = max(left, min(x, right - width))
+        label.setGeometry(x, 0, width, self.height())
+        label.show()
+        label.raise_()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt 命名
+        super().resizeEvent(event)
+        self._layout_file_name()
 
     def refresh_theme(self, colors) -> None:
         self._btn_min.set_colors(colors.text_secondary, colors.text_primary)
         self._btn_max.set_colors(colors.text_secondary, colors.text_primary)
         self._btn_close.set_colors(colors.text_secondary, colors.text_inverse)
         self.update_max_icon()
+        # 主题切换可能改变菜单栏宽度：重摆文件名，保持整栏居中
+        self._layout_file_name()
 
     def update_max_icon(self) -> None:
         window = self.window()

@@ -9,7 +9,7 @@
 * 打开的工程距已保存点有修改时标题加 * 前缀，显式保存（界面 / AI 保存同一条
   project_saved 广播）后清掉；
 * 撤销回已保存点内容星号自动消失（is_dirty 按内容比较，brackets2 同款）；
-* 自绘标题栏中段（菜单栏右侧居中）同步显示同一份文件名与星号，未开工程留空，
+* 自绘标题栏中段按整条标题栏宽度居中显示同一份文件名与星号，未开工程留空，
   超长文件名界面省略但完整名称可查。
 """
 
@@ -172,8 +172,8 @@ def test_title_bar_file_name_empty_without_project(qapp) -> None:
 
 
 @_requires_custom_title_bar
-def test_title_bar_file_name_centered_right_of_menu(qapp, project) -> None:
-    """文件名控件位于菜单栏右侧，文字居中，并吃掉该段剩余宽度。"""
+def test_title_bar_file_name_centered_in_title_bar(qapp, project) -> None:
+    """文件名按整个标题栏宽度居中，且不压住菜单栏与窗口按钮。"""
     from PySide6.QtCore import Qt
 
     window = _open_window_with_project(qapp, project)
@@ -185,10 +185,18 @@ def test_title_bar_file_name_centered_right_of_menu(qapp, project) -> None:
         label = bar._file_label
         assert label.isVisible()
         assert label.width() > 0
-        assert label.geometry().left() >= bar.menu_bar.geometry().right()
         assert label.alignment() & Qt.AlignmentFlag.AlignHCenter
-        # 居中在“菜单栏右缘 ~ 窗口按钮左缘”之间：控件中心明显偏向窗体右半
-        assert label.geometry().center().x() > window.width() / 2
+        # 中心点是整条标题栏的中点，而不是菜单栏右侧剩余空间的中点
+        assert abs(label.geometry().center().x() - bar.width() / 2) <= 2
+        assert label.geometry().left() >= bar.menu_bar.geometry().right()
+        assert label.geometry().right() < bar._btn_min.geometry().left()
+
+        # 改变窗口宽度后仍按新的标题栏宽度居中
+        window.resize(1500, 800)
+        qapp.processEvents()
+        assert abs(label.geometry().center().x() - bar.width() / 2) <= 2
+        assert label.geometry().left() >= bar.menu_bar.geometry().right()
+        assert label.geometry().right() < bar._btn_min.geometry().left()
     finally:
         window.close()
         qapp.processEvents()
