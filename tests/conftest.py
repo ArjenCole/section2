@@ -29,8 +29,19 @@ from app.services.project_io import NewProjectSpec
 
 @pytest.fixture(scope="session")
 def qapp():
-    """全进程共享的离屏 QApplication。"""
-    yield QApplication.instance() or QApplication([])
+    """全进程共享的离屏 QApplication。
+
+    退出前先清空剪贴板：离屏 QPA 的剪贴板在解释器退出阶段才析构，此时
+    Python 线程状态已经销毁，Qt 释放剪贴板里的 ``QMimeData`` 会走到
+    ``python312!PyErr_Fetch`` 并触发访问违例（进程退出码 0xC0000005，
+    所有用例其实都已通过）。在 Qt 还活着时 clear 一次，让 QMimeData
+    当场释放即可；真实 windows 平台由 OLE 接管剪贴板，没有这个问题。
+    """
+    application = QApplication.instance() or QApplication([])
+    yield application
+    clipboard = application.clipboard()
+    if clipboard is not None:
+        clipboard.clear()
 
 
 def _dispose_top_level_widgets() -> None:
