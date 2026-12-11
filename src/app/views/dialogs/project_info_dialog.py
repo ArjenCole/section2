@@ -1,12 +1,20 @@
-"""项目基本信息编辑对话框（编辑菜单「项目基本信息…」）。
+"""项目基本信息编辑对话框（编辑菜单 / 工具栏「基本信息」）。
 
 可编辑旧版 ``mcBasicInfo`` 的三项内容：项目名称 / 项目编号 / 编制人。
+窗体形式参照 brackets 原版 BasicInfo 窗体：字段统一收在「工程信息」分组框里，
+底部右侧是确认 / 取消按钮（字段仍只有 section2 自己的三项）。
 项目名称同时是项目结构树根节点的显示名，提交后由调用方写库并刷新树。
 """
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLineEdit, QWidget
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLineEdit,
+    QWidget,
+)
 
 from app.views.widgets.frameless_dialog import FramelessDialog, FramelessMessageBox
 from app.views.widgets.platform_buttons import (
@@ -18,7 +26,7 @@ from app.views.widgets.platform_buttons import (
 
 
 class ProjectInfoDialog(FramelessDialog):
-    """项目基本信息编辑窗体：项目名称 / 项目编号 / 编制人。"""
+    """项目基本信息编辑窗体（brackets BasicInfo 同款分组框布局）。"""
 
     def __init__(
         self,
@@ -38,7 +46,9 @@ class ProjectInfoDialog(FramelessDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
-        form = QFormLayout()
+        # brackets BasicInfo 的「工程信息」分组框：标签在左、输入在右
+        info_box = QGroupBox("工程信息")
+        form = QFormLayout(info_box)
         form.setSpacing(10)
         self._project_name = QLineEdit(project_name or "")
         self._project_name.setPlaceholderText("必填")
@@ -47,7 +57,7 @@ class ProjectInfoDialog(FramelessDialog):
         form.addRow("项目名称", self._project_name)
         form.addRow("项目编号", self._project_index)
         form.addRow("编制人", self._author)
-        layout.addLayout(form)
+        layout.addWidget(info_box)
 
         # 标准按钮行：顺序 / 默认按钮 / 对齐按平台规范（见 platform_buttons）
         button_row = QHBoxLayout()

@@ -741,8 +741,7 @@ class MainWindow(QMainWindow):
         "act_export_excel": "export-excel",
         "act_undo": "undo",
         "act_redo": "redo",
-        "act_add_segment": "folder-plus",
-        "act_add_unit": "file-text",
+        "act_basic_info": "file-text",
         "act_cut": "scissors",
         "act_copy": "copy",
         "act_paste": "clipboard",
@@ -763,6 +762,8 @@ class MainWindow(QMainWindow):
         self._act_undo = self._action("撤销(&U)", self._undo, "Ctrl+Z")
         self._act_redo = self._action("重做(&R)", self._redo, "Ctrl+Y")
         self._act_project_info = self._action("项目基本信息(&I)…", self._edit_project_info)
+        # 工具栏「基本信息」：与编辑菜单同一个入口，按钮只显示 brackets 同款图标
+        self._act_basic_info = self._action("基本信息", self._edit_project_info)
         # 复制 / 剪切 / 粘贴（brackets 同款：编辑菜单 + 快捷键，构件剪贴板跨文件可用）
         self._act_cut = self._action("剪切(&T)", self._unit_panel.cut_selection, "Ctrl+X")
         self._act_copy = self._action("复制(&C)", self._unit_panel.copy_selection, "Ctrl+C")
@@ -794,8 +795,7 @@ class MainWindow(QMainWindow):
         # 动作一律接绑定方法：QAction 是窗口的 C++ 子对象，lambda 抓 self 会形成
         # 跨 C++/Python 边界的循环引用——Python GC 看不见 C++ 那条边，窗口永不释放
         # （close() 只是隐藏）。见 2026-10-22 的崩溃排查记录。
-        self._act_add_segment = self._action("新增标段", self._tree_panel.add_segment)
-        self._act_add_unit = self._action("新增单位工程", self._tree_panel.add_unit)
+        # 新增标段 / 新增单位工程只保留在项目结构树的右键菜单里，工具栏不再放入口
         self._act_theme = self._action("切换暗色主题", self._toggle_theme, "Ctrl+Shift+T")
         self._act_ai_panel = self._action("AI 助手", self._toggle_ai_panel, "Ctrl+L")
         # 埋深 / 数量列显示口径是勾选动作（同格式刷：接 toggled 而不是 triggered）：
@@ -832,8 +832,7 @@ class MainWindow(QMainWindow):
             self._act_undo,
             self._act_redo,
             self._act_project_info,
-            self._act_add_segment,
-            self._act_add_unit,
+            self._act_basic_info,
             self._act_group_create,
             self._act_group_dissolve,
             self._act_group_remove,
@@ -853,8 +852,7 @@ class MainWindow(QMainWindow):
             self._act_undo,
             self._act_redo,
             self._act_project_info,
-            self._act_add_segment,
-            self._act_add_unit,
+            self._act_basic_info,
             # 剪切 / 复制 / 粘贴的有效性与格式刷一致：未开工程禁用，
             # 打开工程后与格式刷一起恢复（_set_project_actions）
             self._act_cut,
@@ -975,17 +973,15 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self._act_undo)
         toolbar.addAction(self._act_redo)
         toolbar.addSeparator()
-        toolbar.addAction(self._act_add_segment)
-        toolbar.addAction(self._act_add_unit)
-        toolbar.addSeparator()
-        # 剪切 / 复制 / 粘贴单独一组（新增单位工程与格式刷之间）
+        # 剪切 / 复制 / 粘贴单独一组（撤销/重做与格式刷之间）
         toolbar.addAction(self._act_cut)
         toolbar.addAction(self._act_copy)
         toolbar.addAction(self._act_paste)
         toolbar.addSeparator()
         toolbar.addAction(self._act_format_painter)
         toolbar.addSeparator()
-        # 导出工程数量表：单独一组（brackets2 工具栏同款分组习惯）
+        # 项目基本信息与导出工程数量表同组（brackets2 工具栏同款分组习惯）
+        toolbar.addAction(self._act_basic_info)
         toolbar.addAction(self._act_export_excel)
         toolbar.addSeparator()
         toolbar.addAction(self._act_theme)
