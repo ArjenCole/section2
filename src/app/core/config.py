@@ -1,4 +1,4 @@
-"""config.toml 读写：界面主题、最近打开工程、AI profile。
+"""config.toml 读写：界面主题、最近打开 / 历史保存工程、AI profile。
 
 - 配置文件位置见 core.paths.config_file_path()，与工程文件严格分离；
 - 只放“用户设置”与用户数据：新建工程的各项默认值（工程名、标段名与四个
@@ -47,9 +47,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "allowed_dirs": [],
     },
     "recent_projects": [],
+    # 历史保存记录：只在显式保存 / 另存为成功后写入（打开工程不写）
+    "save_history": [],
 }
 
 _RECENT_LIMIT = 10
+_HISTORY_LIMIT = 10
 
 #: 已废弃的配置节：读取时丢掉，避免它随每次保存一直留在文件里。
 #: new_project（新建工程的默认名）曾可在这里覆盖，但“文件值优先 + 整份写回”
@@ -133,6 +136,41 @@ def remove_recent_project(path: str) -> None:
     config = load_config()
     text = str(path)
     config["recent_projects"] = [p for p in config.get("recent_projects", []) if p != text]
+    save_config(config)
+
+
+def clear_recent_projects() -> None:
+    """清空最近打开记录（文件菜单「清除最近记录」）。"""
+    config = load_config()
+    if not config.get("recent_projects"):
+        return
+    config["recent_projects"] = []
+    save_config(config)
+
+
+def add_save_history(path: str | Path) -> None:
+    """把工程路径插到历史保存记录首位（去重、限长）。"""
+    config = load_config()
+    text = str(path)
+    history: list[str] = [p for p in config.get("save_history", []) if p != text]
+    history.insert(0, text)
+    config["save_history"] = history[:_HISTORY_LIMIT]
+    save_config(config)
+
+
+def remove_save_history(path: str) -> None:
+    config = load_config()
+    text = str(path)
+    config["save_history"] = [p for p in config.get("save_history", []) if p != text]
+    save_config(config)
+
+
+def clear_save_history() -> None:
+    """清空历史保存记录（文件菜单「清除历史记录」）。"""
+    config = load_config()
+    if not config.get("save_history"):
+        return
+    config["save_history"] = []
     save_config(config)
 
 
@@ -237,6 +275,10 @@ class _Proxy:
     @property
     def recent_projects(self) -> list[str]:
         return [str(p) for p in self._data().get("recent_projects", [])]
+
+    @property
+    def save_history(self) -> list[str]:
+        return [str(p) for p in self._data().get("save_history", [])]
 
 
 def get_config() -> _Proxy:

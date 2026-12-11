@@ -37,7 +37,16 @@ from PySide6.QtWidgets import (
 
 from app.agent import context as agent_context
 from app.agent.confirm_policy import install_confirm_handler
-from app.core.config import add_recent_project, get_config, remove_recent_project, update_config
+from app.core.config import (
+    add_recent_project,
+    add_save_history,
+    clear_recent_projects,
+    clear_save_history,
+    get_config,
+    remove_recent_project,
+    remove_save_history,
+    update_config,
+)
 from app.core.event_bus import bus, connect_weak
 from app.mcp_server.controller import McpServerController
 from app.core.version import (
@@ -910,13 +919,28 @@ class MainWindow(QMainWindow):
         file_menu = menubar.addMenu("文件(&F)")
         file_menu.addAction(self._act_new)
         file_menu.addAction(self._act_open)
-        self._recent_menu = file_menu.addMenu("最近打开")
+        self._recent_menu = file_menu.addMenu("最近打开记录(&R)")
+        self._act_clear_recent = self._recent_menu.addAction("清除最近记录(&C)…")
+        self._act_clear_recent.triggered.connect(self._clear_recent)
+        self._recent_menu.addSeparator()
+        self._recent_actions: list[QAction] = []
+        self._refresh_recent_menu()
         file_menu.addSeparator()
+        # 保存组：保存 / 另存为 / 历史保存记录（brackets2 同款分组）
         file_menu.addAction(self._act_save)
         file_menu.addAction(self._act_save_as)
-        file_menu.addAction(self._act_export_excel)
-        file_menu.addAction(self._act_close)
+        self._history_menu = file_menu.addMenu("历史保存记录(&H)")
+        self._act_clear_history = self._history_menu.addAction("清除历史记录(&C)…")
+        self._act_clear_history.triggered.connect(self._clear_history)
+        self._history_menu.addSeparator()
+        self._history_actions: list[QAction] = []
+        self._refresh_history_menu()
         file_menu.addSeparator()
+        # 导出单独一组
+        file_menu.addAction(self._act_export_excel)
+        file_menu.addSeparator()
+        # 关闭项目 / 退出同组
+        file_menu.addAction(self._act_close)
         file_menu.addAction(self._act_exit)
 
         # 项目基本信息放在编辑菜单第一行（项目级入口，先于撤销/重做）
@@ -1052,6 +1076,10 @@ class MainWindow(QMainWindow):
 
     def _on_project_saved(self, path: str) -> None:
         """保存成功提示（绑定方法连接：PySide 只持弱引用，窗口销毁自动断开）。"""
+        # 显式保存 / 另存为（含 AI 保存工具）都广播本信号：
+        # 写入「历史保存记录」，与「最近打开记录」各记各的（brackets2 同款）
+        add_save_history(path)
+        self._refresh_history_menu()
         # 显式保存已在 project_io 里刷新已保存点，这里刷新标题清星号；
         # 界面保存与 AI 保存工具都广播本信号，标题在此统一刷新
         self._update_title()
@@ -1225,7 +1253,11 @@ class MainWindow(QMainWindow):
             self._title_bar.setToolTip(f"{title}\n{path_hint}" if path_hint else title)
 
     def _refresh_recent_menu(self) -> None:
-        self._recent_menu.clear()
+        """重建「最近打开记录」条目；顶部清除项固定保留（brackets2 同款）。"""
+        for action in self._recent_actions:
+            self._recent_menu.removeAction(action)
+            action.deleteLater()
+        self._recent_actions.clear()
         recent = get_config().recent_projects
         if not recent:
             action = self._recent_menu.addAction("（空）")
@@ -1235,6 +1267,26 @@ class MainWindow(QMainWindow):
             action = self._recent_menu.addAction(path)
             # 夹带路径参数，走弱引用连接（lambda 会钉住主窗体）
             connect_weak(action.triggered, self, "_open_path", path)
+            self._recent_actions.append(action)
+
+    def _clear_recent(self) -> None:
+        clear_recent_projects()
+        self._refresh_recent_menu()
+
+    def _refresh_history_menu(self) -> None:
+        """重建「历史保存记录」条目；顶部清除项固定保留（brackets2 同款）。"""
+        for action in self._history_actions:
+            self._history_menu.removeAction(action)
+            action.deleteLater()
+        self._history_actions.clear()
+        for path in get_config().save_history:
+            action = self._history_menu.addAction(path)
+            connect_weak(action.triggered, self, "_open_path", path)
+            self._history_actions.append(action)
+
+    def _clear_history(self) -> None:
+        clear_save_history()
+        self._refresh_history_menu()
 
     # ------------------------------------------------------------------ 工程操作
     def _edit_project_info(self) -> None:
@@ -1372,7 +1424,9 @@ class MainWindow(QMainWindow):
         if not Path(path).exists():
             self._error("打开项目失败", f"文件不存在：{path}")
             remove_recent_project(path)
+            remove_save_history(path)
             self._refresh_recent_menu()
+            self._refresh_history_menu()
             return
         try:
             opened = project_io.open_project(path)
