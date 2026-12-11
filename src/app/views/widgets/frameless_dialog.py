@@ -212,6 +212,9 @@ _ICON_COLOR = {
     QMessageBox.Icon.Question: "#3B82F6",
 }
 
+# 禁用态图标的整体不透明度（brackets2 load_icon 同款：原色变淡，不转灰）
+_DISABLED_ICON_OPACITY = 0.25
+
 # 按钮显示顺序的输入池：肯定操作在前 → 破坏性居中 → 取消/关闭最后。
 # 实际视觉顺序按平台重排（platform_buttons.ordered）。
 _ALL_BUTTONS = [
@@ -258,7 +261,12 @@ _STANDARD_BUTTON_ROLES = {
 
 
 def load_icon(name: str, color: str, size: int = 24) -> QIcon:
-    """把内置 Lucide SVG 按 color 着色渲染成 QIcon（供菜单/工具栏动作复用）。"""
+    """把内置 Lucide SVG 按 color 着色渲染成 QIcon（供菜单/工具栏动作复用）。
+
+    禁用态显式补一张同色 25% 不透明度的位图（brackets2 ``load_icon`` 同款）：
+    只给 Normal 位图时 Qt 会按当前样式自动生成禁用图标，颜色被转成中性灰，
+    工具栏按钮置灰时与 brackets2 的观感不一致；显式位图则保持原色、只是变淡。
+    """
     body = _ICON_BODIES[name]
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
@@ -266,12 +274,21 @@ def load_icon(name: str, color: str, size: int = 24) -> QIcon:
         'stroke-linejoin="round">{body}</svg>'.format(color=color, body=body)
     )
     renderer = QSvgRenderer(svg.encode("utf-8"))
-    pixmap = QPixmap(size, size)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    renderer.render(painter)
-    painter.end()
-    return QIcon(pixmap)
+
+    def _render(opacity: float) -> QPixmap:
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setOpacity(opacity)
+        renderer.render(painter)
+        painter.end()
+        return pixmap
+
+    icon = QIcon(_render(1.0))
+    icon.addPixmap(
+        _render(_DISABLED_ICON_OPACITY), QIcon.Mode.Disabled, QIcon.State.Off
+    )
+    return icon
 
 
 def _make_close_icon(color: str) -> QIcon:
