@@ -23,7 +23,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "theme": "light",
         "ai_panel_expanded": False,
         # 主表格埋深 / 数量列非编辑态的显示口径："result" 求值结果（默认）
-        # / "formula" 算式原文（视图菜单「埋深/数量显示算式」切换）
+        # / "formula" 算式原文（视图菜单「显示算式」切换）
         "depth_amount_display": "result",
         "last_dir": "",
     },

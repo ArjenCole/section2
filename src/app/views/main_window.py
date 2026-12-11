@@ -812,7 +812,7 @@ class MainWindow(QMainWindow):
         # 埋深 / 数量列显示口径是勾选动作（同格式刷：接 toggled 而不是 triggered）：
         # 勾选 = 非编辑态显示算式原文，取消勾选 = 显示求值结果（默认）；
         # 双击编辑始终进算式原文，不受此开关影响
-        self._act_formula_display = QAction("埋深/数量显示算式", self)
+        self._act_formula_display = QAction("显示算式", self)
         self._act_formula_display.setCheckable(True)
         self._act_formula_display.setChecked(get_config().depth_amount_display == "formula")
         self._act_formula_display.toggled.connect(self._toggle_formula_display)
@@ -1659,7 +1659,7 @@ class MainWindow(QMainWindow):
         self._set_status("已切换到暗色主题" if name == "dark" else "已切换到亮色主题", 3000)
 
     def _toggle_formula_display(self, checked: bool) -> None:
-        """视图菜单「埋深/数量显示算式」：切主表格埋深 / 数量列非编辑态的显示口径。"""
+        """视图菜单「显示算式」：切主表格埋深 / 数量列非编辑态的显示口径。"""
         update_config({"ui": {"depth_amount_display": "formula" if checked else "result"}})
         self._unit_panel.refresh_depth_amount_display()
         self._set_status(

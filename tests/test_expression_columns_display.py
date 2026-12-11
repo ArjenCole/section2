@@ -5,7 +5,7 @@
 ``_EXPRESSION_DISPLAY_ROLE`` 把显示文本换成求值结果，于是「退出编辑状态
 （平时）」看到结果，「双击编辑」看到并可修改算式。纯数字不替换显示文本，
 避免按 format_number 舍掉用户录入的精度；无效算式照原文显示并给警示色。
-视图菜单「埋深/数量显示算式」勾选后（config ``ui.depth_amount_display``
+视图菜单「显示算式」勾选后（config ``ui.depth_amount_display``
 = ``formula``）非编辑态改画算式原文，编辑路径不受影响。
 """
 
@@ -206,7 +206,7 @@ def test_group_parent_amount_also_shows_result(qapp, tmp_path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 视图菜单「埋深/数量显示算式」：非编辑态显示口径切换（config ui.depth_amount_display）
+# 视图菜单「显示算式」：非编辑态显示口径切换（config ui.depth_amount_display）
 # --------------------------------------------------------------------------- #
 @pytest.fixture()
 def set_display_mode():
