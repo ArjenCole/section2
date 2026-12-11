@@ -113,38 +113,38 @@ def load_stn(path: str | Path) -> StnDocument:
     try:
         root = ET.parse(source).getroot()
     except (ET.ParseError, OSError, ValueError) as error:
-        raise NotAProjectFileError(f"不是有效的工程文件（无法按 XML 解析）：{source}\n{error}") from error
+        raise NotAProjectFileError(f"不是有效的项目文件（无法按 XML 解析）：{source}\n{error}") from error
 
     assembly = root.find("Assembly")
     version_node = assembly.find("Version") if assembly is not None else None
     header_version = (version_node.text or "").strip() if version_node is not None else ""
     if not header_version:
-        raise NotAProjectFileError(f"不是有效的工程文件（缺少 Assembly/Version 头）：{source}")
+        raise NotAProjectFileError(f"不是有效的项目文件（缺少 Assembly/Version 头）：{source}")
 
     body_node = root.find(_BODY_TAG)
     if body_node is None or not (body_node.text or "").strip():
         if root.tag == "Root" and header_version and not header_version.startswith("2"):
             raise NotAProjectFileError(
-                f"这是 1.0 旧版程序保存的工程文件（版本 {header_version}），"
-                "不是 2.0 的 .stn2 工程文件。"
+                f"这是 1.0 旧版程序保存的项目文件（版本 {header_version}），"
+                "不是 2.0 的 .stn2 项目文件。"
             )
-        raise NotAProjectFileError(f"不是有效的工程文件（缺少 JSON 数据体）：{source}")
+        raise NotAProjectFileError(f"不是有效的项目文件（缺少 JSON 数据体）：{source}")
     try:
         data = json.loads(body_node.text)
     except json.JSONDecodeError as error:
-        raise NotAProjectFileError(f"工程文件的数据体不是有效 JSON：{source}\n{error}") from error
+        raise NotAProjectFileError(f"项目文件的数据体不是有效 JSON：{source}\n{error}") from error
     if not isinstance(data, dict) or data.get("format") != FORMAT_NAME:
-        raise NotAProjectFileError(f"工程文件的数据体不是 {FORMAT_NAME} 格式：{source}")
+        raise NotAProjectFileError(f"项目文件的数据体不是 {FORMAT_NAME} 格式：{source}")
     _check_file_version(data.get("file_version"), source)
     return StnDocument(header_version=header_version, data=data)
 
 
 def _check_file_version(file_version, source: Path) -> None:
     if not isinstance(file_version, int):
-        raise NotAProjectFileError(f"工程文件缺少结构版本号（file_version）：{source}")
+        raise NotAProjectFileError(f"项目文件缺少结构版本号（file_version）：{source}")
     if file_version > STN_FILE_VERSION:
         raise SchemaTooNewError(
-            f"工程文件数据结构版本为 {file_version}，本程序支持到 {STN_FILE_VERSION}；"
+            f"项目文件数据结构版本为 {file_version}，本程序支持到 {STN_FILE_VERSION}；"
             "文件由更新版本的 Section 保存，请升级程序后再打开。"
         )
     # 低于当前版本：接受，由 stn_codec 兼容读取并就地升级（open_project 会提示）
@@ -169,7 +169,7 @@ def looks_like_legacy_file(path: str | Path) -> bool:
 
 
 def looks_like_2_0_file(path: str | Path) -> bool:
-    """是否为 2.0 格式的工程文件（带 ``Section2`` 数据体，或头部版本为 2.x）。
+    """是否为 2.0 格式的项目文件（带 ``Section2`` 数据体，或头部版本为 2.x）。
 
     只用于后缀名分派后的兜底判断：后缀是 ``.stn`` 但内容其实是 2.0 格式时，
     必须拒绝而不是交给 1.0 迁移器——1.0 迁移器会把没有旧节点的 2.0 文件

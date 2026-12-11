@@ -144,7 +144,7 @@ class ExportExcelDialog(FramelessDialog):
     # ------------------------------------------------------------------ 数据
     def _load_units(self) -> None:
         """按工程树层级建勾选树，默认全部选中。"""
-        root = QTreeWidgetItem([project_io.project_name() or "工程"])
+        root = QTreeWidgetItem([project_io.project_name() or "项目"])
         root.setFlags(_CHECKABLE_FLAGS)
         root.setCheckState(0, Qt.CheckState.Checked)
         self._unit_tree.addTopLevelItem(root)

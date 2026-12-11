@@ -15,7 +15,7 @@ def require_open() -> None:
     from app.services import project_io
 
     if not project_io.is_open():
-        raise ToolError("当前没有打开的工程，请先 open_project（或 create_project）。")
+        raise ToolError("当前没有打开的项目，请先 open_project（或 create_project）。")
 
 
 def parse_category(value, default: int | None = None) -> int:

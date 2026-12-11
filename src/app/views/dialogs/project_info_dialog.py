@@ -1,7 +1,7 @@
 """项目基本信息编辑对话框（编辑菜单 / 工具栏「基本信息」）。
 
 可编辑旧版 ``mcBasicInfo`` 的三项内容：项目名称 / 项目编号 / 编制人。
-窗体形式参照 brackets 原版 BasicInfo 窗体：字段统一收在「工程信息」分组框里，
+窗体形式参照 brackets 原版 BasicInfo 窗体：字段统一收在「项目信息」分组框里，
 底部右侧是确认 / 取消按钮（字段仍只有 section2 自己的三项）。
 项目名称同时是项目结构树根节点的显示名，提交后由调用方写库并刷新树。
 """
@@ -46,8 +46,8 @@ class ProjectInfoDialog(FramelessDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
-        # brackets BasicInfo 的「工程信息」分组框：标签在左、输入在右
-        info_box = QGroupBox("工程信息")
+        # brackets BasicInfo 的「项目信息」分组框：标签在左、输入在右
+        info_box = QGroupBox("项目信息")
         form = QFormLayout(info_box)
         form.setSpacing(10)
         self._project_name = QLineEdit(project_name or "")

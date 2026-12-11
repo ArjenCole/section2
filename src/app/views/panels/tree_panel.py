@@ -610,7 +610,7 @@ class TreePanel(QWidget):
         tree_layout.addLayout(header)
 
         self._stack = QStackedWidget()
-        hint = QLabel("尚未打开工程。\n文件 → 新建工程 / 打开工程")
+        hint = QLabel("尚未打开项目。\n文件 → 新建项目 / 打开项目")
         hint.setProperty("role", "placeholder")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)
@@ -897,7 +897,7 @@ class TreePanel(QWidget):
 
 def _tooltip(node: TreeNode) -> str:
     if node.is_project:
-        return f"工程：{node.name}"
+        return f"项目：{node.name}"
     if node.is_segment:
         return f"标段：{node.name}"
     return f"单位工程：{node.name}"

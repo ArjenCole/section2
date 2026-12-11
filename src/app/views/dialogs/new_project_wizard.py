@@ -1,4 +1,4 @@
-"""新建工程向导（只保留第一步：项目基本信息）。
+"""新建项目向导（只保留第一步：项目基本信息）。
 
 沿用旧版 FormNewGuide 的字段：项目名称 / 项目编号 / 编制人 / 标段数量 / 涵盖专业。
 默认围护原则、地基原则、降水原则、面宽原则与图集不再向用户收集，也不进
@@ -67,7 +67,7 @@ class BasicInfoPage(QWizardPage):
         form.addRow("编制人", self.author)
         layout.addWidget(info_box)
 
-        structure_box = QGroupBox("工程结构")
+        structure_box = QGroupBox("项目结构")
         structure = QGridLayout(structure_box)
         self.segment_count = QSpinBox()
         self.segment_count.setRange(1, 50)
@@ -118,7 +118,7 @@ class BasicInfoPage(QWizardPage):
 
 
 class NewProjectWizardCore(QWizard):
-    """新建工程向导核心（单页：基本信息，由 NewProjectWizard 无边框容器承载）。"""
+    """新建项目向导核心（单页：基本信息，由 NewProjectWizard 无边框容器承载）。"""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -151,14 +151,14 @@ class NewProjectWizardCore(QWizard):
 
 
 class NewProjectWizard(FramelessDialog):
-    """新建工程向导（无边框：自绘标题栏 + 内嵌单页 QWizard）。
+    """新建项目向导（无边框：自绘标题栏 + 内嵌单页 QWizard）。
 
     对外接口：exec() / values()，以及 restart / button / currentPage /
     _basic_page 委托（测试沿用）。
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, "新建工程向导")
+        super().__init__(parent, "新建项目向导")
         self.setMinimumSize(560, 420)
         self._wizard = NewProjectWizardCore(self)
         # QWizard 是 QDialog，嵌入布局前把窗口类型降为普通子控件

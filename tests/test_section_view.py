@@ -269,7 +269,7 @@ def test_detail_reload_sentinel_zero_without_project(qapp) -> None:
 
     VM 的 ``load_unit(None)`` 发 ``detail_loaded(0, [], [], [])``——0 是
     “没有条目”的哨兵，不是真实 id；断面刷新必须把它与 None 同等对待，
-    否则启动时（尚未打开工程）就抛 NoProjectOpenError。
+    否则启动时（尚未打开项目）就抛 NoProjectOpenError。
     """
     assert not orm.is_open()
     from app.viewmodels.unit_vm import UnitViewModel
@@ -305,9 +305,9 @@ def test_stale_detail_id_after_project_close(qapp, project_with_element) -> None
 
     # 兜底：即使有人绕过面板直接构建场景，也只能返回提示
     scene, hint = _build_scene(stale_id, 320, 420)
-    assert scene is None and hint == "尚未打开工程"
+    assert scene is None and hint == "尚未打开项目"
     scene, hint = _build_group_scene(1, 320, 420)
-    assert scene is None and hint == "尚未打开工程"
+    assert scene is None and hint == "尚未打开项目"
 
 
 # --------------------------------------------------------------------------- #

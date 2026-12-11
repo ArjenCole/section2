@@ -33,7 +33,7 @@ from app.core.version import APP_DISPLAY_NAME, APP_NAME, PROJECT_SUFFIX
 #: 文件类型 ProgID（每个扩展名一个，避免和 1.0 的 .stn 关联混用）
 PROG_ID = "Section2.Project"
 #: 资源管理器“类型”列显示的名称
-FILE_TYPE_NAME = "Section 2.0 工程文件"
+FILE_TYPE_NAME = "Section 2.0 项目文件"
 #: MIME 内容类型（写进 .stn2 键的 Content Type）
 CONTENT_TYPE = "application/x-section2-project"
 #: 安装到用户数据目录的图标文件名

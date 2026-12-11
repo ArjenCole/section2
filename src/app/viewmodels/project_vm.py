@@ -60,7 +60,7 @@ def build_tree() -> TreeNode | None:
         return None
     root = TreeNode(
         kind=KIND_PROJECT,
-        name=project_io.project_name() or "未命名工程",
+        name=project_io.project_name() or "未命名项目",
         id=None,
     )
     for segment in project_io.segments():

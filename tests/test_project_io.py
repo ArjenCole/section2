@@ -486,7 +486,7 @@ def test_file_version_2_notice_is_structure_upgrade_only(tmp_path: Path) -> None
         assert "多围护" not in notice  # v2 没有多原则，不该再提
         assert "面宽" in notice  # v4 的结构变化
         assert "降水" in notice  # v5 的结构变化
-        assert project_io.last_migration_title() == "工程文件结构已升级"
+        assert project_io.last_migration_title() == "项目文件结构已升级"
     finally:
         project_io.close_project()
 
@@ -637,7 +637,7 @@ def test_open_legacy_file_converts_to_transient(tmp_path: Path) -> None:
     assert "转译" in notice
     assert str(backups[0]) in notice
     assert "另存为" in notice
-    assert project_io.last_migration_title() == "已转译旧版工程"
+    assert project_io.last_migration_title() == "已转译旧版项目"
 
     # 未保存状态下首次保存 → 另存为新路径，数据完整；原 1.0 文件依旧未动
     target = tmp_path / "转译后保存.stn2"

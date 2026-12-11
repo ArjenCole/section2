@@ -76,7 +76,7 @@ def tool_create_enclosure(arguments: dict) -> dict:
     name = str(arguments.get("name") or "新围护原则")
     enclosure = project_io.create_enclosure(name)
     if enclosure is None:
-        raise ToolError("新建围护原则失败：请确认已打开工程。")
+        raise ToolError("新建围护原则失败：请确认已打开项目。")
     works = arguments.get("works")
     if works is not None:
         call_edit(principle_edit.apply_enclosure_works, enclosure.id, works)
@@ -89,7 +89,7 @@ def tool_create_foundation(arguments: dict) -> dict:
     name = str(arguments.get("name") or "新地基原则")
     foundation = project_io.create_foundation(name)
     if foundation is None:
-        raise ToolError("新建地基原则失败：请确认已打开工程。")
+        raise ToolError("新建地基原则失败：请确认已打开项目。")
     fields = {key: arguments[key] for key in _FOUNDATION_FIELDS if arguments.get(key) is not None}
     layers = arguments.get("layers")
     component = arguments.get("component")
@@ -108,7 +108,7 @@ def tool_create_precipitation(arguments: dict) -> dict:
     name = str(arguments.get("name") or "新增挖填原则")
     precipitation = project_io.create_precipitation(name)
     if precipitation is None:
-        raise ToolError("新建挖填降水原则失败：请确认已打开工程。")
+        raise ToolError("新建挖填降水原则失败：请确认已打开项目。")
     wells = arguments.get("wells")
     if wells:
         call_edit(principle_edit.apply_precipitation_wells, precipitation.id, wells)
@@ -124,7 +124,7 @@ def tool_create_width_principle(arguments: dict) -> dict:
     name = str(arguments.get("name") or "新面宽原则")
     width = project_io.create_width(name)
     if width is None:
-        raise ToolError("新建面宽原则失败：请确认已打开工程。")
+        raise ToolError("新建面宽原则失败：请确认已打开项目。")
     mode = arguments.get("mode")
     items = arguments.get("items")
     special = {

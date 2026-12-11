@@ -521,7 +521,7 @@ def _build_scene(
     # 工程关闭后仍可能收到延迟的 detail_loaded（旧 id 已失效）：先判工程再查库，
     # 避免 orm.session() 抛 NoProjectOpenError（2026-10-29 08:29 现场）。
     if not project_io.is_open():
-        return None, "尚未打开工程"
+        return None, "尚未打开项目"
     session = orm.session()
     element = session.get(Element, element_id)
     if element is None:
@@ -955,7 +955,7 @@ def _build_group_scene(
     折线坐标：x 相对槽中心（右正）、y 自**最深槽底**向上，单位 m。
     """
     if not project_io.is_open():
-        return None, "尚未打开工程"
+        return None, "尚未打开项目"
     from app.core.calc.trench_group import (
         _internal_run,
         _side_name,

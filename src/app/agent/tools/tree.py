@@ -118,7 +118,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "get_project_tree",
-            "读取项目树（工程→标段→单位工程，含单位工程 id 与构件数量）。只读。",
+            "读取项目树（项目→标段→单位工程，含单位工程 id 与构件数量）。只读。",
             {"type": "object", "properties": {}},
             tool_get_project_tree,
             read_only=True,

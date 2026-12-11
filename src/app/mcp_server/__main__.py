@@ -36,7 +36,7 @@ def _open_project_headless(path: Path) -> None:
     from app.services import project_io
 
     if not path.exists():
-        raise FileNotFoundError(f"工程文件不存在：{path}")
+        raise FileNotFoundError(f"项目文件不存在：{path}")
     project_io.open_project(path)
     context.update_context(source="headless")
 
@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             _open_project_headless(Path(args.project))
             opened = True
         except Exception as error:  # noqa: BLE001
-            print(f"[错误] 打开工程失败：{error}", file=sys.stderr)
+            print(f"[错误] 打开项目失败：{error}", file=sys.stderr)
             return 1
         args.read_only = True
 

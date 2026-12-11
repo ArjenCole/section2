@@ -51,7 +51,7 @@ def set_price(key: str, value: float) -> None:
     from app.services import project_io
 
     if not orm.is_open():
-        raise ValueError("当前没有打开的工程。")
+        raise ValueError("当前没有打开的项目。")
     key = str(key or "").strip()
     if not key:
         raise ValueError("单价 key 不能为空（格式：类别|项目|单位）。")
@@ -668,7 +668,7 @@ def export_quantity_tables(
 
         # 工程根费用汇总表：工程 → 标段 → 单位工程，逐行合价
         if include_cost:
-            project = project_io.project_name() or "未命名工程"
+            project = project_io.project_name() or "未命名项目"
             root_rows: list[tuple[str, str, float, int]] = []
             root_total = 0.0
             for seg_index, (segment, units) in enumerate(groups, start=1):

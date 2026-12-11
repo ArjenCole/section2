@@ -75,7 +75,7 @@ def ensure_main_thread(operation: str) -> None:
     if not is_main_thread():
         raise RuntimeError(
             f"{operation} 只能在界面主线程执行；"
-            "AI/MCP 工具必须经 execute_on_main() 投递，不能在 worker 线程直接访问工程数据。"
+            "AI/MCP 工具必须经 execute_on_main() 投递，不能在 worker 线程直接访问项目数据。"
         )
 
 

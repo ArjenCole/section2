@@ -619,7 +619,7 @@ class MainWindow(QMainWindow):
             self._main_tabs.setDocumentMode(True)
         self._main_tabs.tabBar().setDrawBase(False)
 
-        placeholder = QLabel("请从左侧选择节点。\n文件 → 新建工程 / 打开工程")
+        placeholder = QLabel("请从左侧选择节点。\n文件 → 新建项目 / 打开项目")
         placeholder.setProperty("role", "placeholder")
         placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._main_tabs.addTab(placeholder, "")
@@ -733,7 +733,7 @@ class MainWindow(QMainWindow):
             toast.refresh_position()
 
     # ------------------------------------------------------------------ 动作
-    #: 工具栏动作 → Lucide 图标名（svg 随主题重着色，Quotor 同款机制）
+    #: 动作 → Lucide 图标名（工具栏与菜单共用；svg 随主题重着色，Quotor 同款机制）
     _ACTION_ICONS = {
         "act_new": "file-plus",
         "act_open": "folder-open",
@@ -741,6 +741,8 @@ class MainWindow(QMainWindow):
         "act_export_excel": "export-excel",
         "act_undo": "undo",
         "act_redo": "redo",
+        # 编辑菜单「项目基本信息…」与工具栏「基本信息」共用同一枚图标
+        "act_project_info": "file-text",
         "act_basic_info": "file-text",
         "act_cut": "scissors",
         "act_copy": "copy",
@@ -753,8 +755,8 @@ class MainWindow(QMainWindow):
     }
 
     def _build_actions(self) -> None:
-        self._act_new = self._action("新建工程(&N)", self._new_project, "Ctrl+N")
-        self._act_open = self._action("打开工程(&O)…", self._open_project, "Ctrl+O")
+        self._act_new = self._action("新建项目(&N)", self._new_project, "Ctrl+N")
+        self._act_open = self._action("打开项目(&O)…", self._open_project, "Ctrl+O")
         self._act_save = self._action("保存(&S)", self._save_project, "Ctrl+S")
         self._act_save_as = self._action("另存为(&A)…", self._save_project_as, "Ctrl+Shift+S")
         # 导出工程数量表（brackets2 同款图标 / Ctrl+E）
@@ -789,7 +791,7 @@ class MainWindow(QMainWindow):
         self._act_format_painter = QAction("格式刷(&F)", self)
         self._act_format_painter.setCheckable(True)
         self._act_format_painter.toggled.connect(self._toggle_format_painter)
-        self._act_close = self._action("关闭工程(&C)", self._close_project)
+        self._act_close = self._action("关闭项目(&C)", self._close_project)
         self._act_exit = self._action("退出(&Q)", self.close, "Ctrl+Q")
 
         # 动作一律接绑定方法：QAction 是窗口的 C++ 子对象，lambda 抓 self 会形成
@@ -812,7 +814,7 @@ class MainWindow(QMainWindow):
         self._act_about = self._action("关于 Section", self._about)
         # 文件关联：把 .stn2 关联到本程序，并安装基于 1.0 .stn 图标绘制的 .stn2 图标
         self._act_associate = self._action(
-            "关联 .stn2 工程文件…", self._associate_project_files
+            "关联 .stn2 项目文件…", self._associate_project_files
         )
 
         for attr, icon_name in self._ACTION_ICONS.items():
@@ -917,7 +919,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self._act_exit)
 
-        # 项目基本信息放在编辑菜单第一行（工程级入口，先于撤销/重做）
+        # 项目基本信息放在编辑菜单第一行（项目级入口，先于撤销/重做）
         edit_menu = menubar.addMenu("编辑(&E)")
         self._edit_menu = edit_menu
         edit_menu.addAction(self._act_project_info)
@@ -1038,7 +1040,7 @@ class MainWindow(QMainWindow):
             self._set_project_actions(True)
             self._update_undo_actions()
             self._update_title()
-            self._set_status("已创建临时工程（尚未保存），点击「保存」选择文件位置", 5000)
+            self._set_status("已创建临时项目（尚未保存），点击「保存」选择文件位置", 5000)
             return
         add_recent_project(path)
         update_config({"ui": {"last_dir": str(Path(path).parent)}})
@@ -1046,7 +1048,7 @@ class MainWindow(QMainWindow):
         self._set_project_actions(True)
         self._update_undo_actions()
         self._update_title()
-        self._set_status(f"已打开工程：{path}")
+        self._set_status(f"已打开项目：{path}")
 
     def _on_project_saved(self, path: str) -> None:
         """保存成功提示（绑定方法连接：PySide 只持弱引用，窗口销毁自动断开）。"""
@@ -1278,7 +1280,7 @@ class MainWindow(QMainWindow):
         try:
             project_io.new_project(spec)
         except ProjectIoError as error:
-            self._error("新建工程失败", str(error))
+            self._error("新建项目失败", str(error))
             return
         bus().project_opened.emit("")
         self._tree_panel.vm.load()
@@ -1299,7 +1301,7 @@ class MainWindow(QMainWindow):
         """
         if not project_io.is_open() or not undo_stack.is_dirty():
             return True
-        name = project_io.project_name() or "当前工程"
+        name = project_io.project_name() or "当前项目"
         if project_io.is_transient():
             message = f"“{name}”尚未保存到文件，是否在{verb}前保存？"
         else:
@@ -1353,7 +1355,7 @@ class MainWindow(QMainWindow):
             return
         start = get_config().last_dir or str(suggested_dir())
         target, _filter = QFileDialog.getOpenFileName(
-            self, "打开工程", start, PROJECT_OPEN_FILE_FILTER
+            self, "打开项目", start, PROJECT_OPEN_FILE_FILTER
         )
         if target:
             self._open_path(target)
@@ -1368,14 +1370,14 @@ class MainWindow(QMainWindow):
         if not reopening_same and not self._prompt_save_if_unsaved():
             return
         if not Path(path).exists():
-            self._error("打开工程失败", f"文件不存在：{path}")
+            self._error("打开项目失败", f"文件不存在：{path}")
             remove_recent_project(path)
             self._refresh_recent_menu()
             return
         try:
             opened = project_io.open_project(path)
         except ProjectLockedError as error:
-            self._error("工程已打开", str(error))
+            self._error("项目已打开", str(error))
             return
         except SchemaTooNewError as error:
             self._error("版本不兼容", str(error))
@@ -1384,7 +1386,7 @@ class MainWindow(QMainWindow):
             self._error("无法打开", str(error))
             return
         except ProjectFileError as error:
-            self._error("打开工程失败", str(error))
+            self._error("打开项目失败", str(error))
             return
         bus().project_opened.emit(str(opened) if opened else "")
         self._tree_panel.vm.load()
@@ -1398,14 +1400,14 @@ class MainWindow(QMainWindow):
         """
         notice = project_io.last_migration_notice()
         if notice:
-            title = project_io.last_migration_title() or "工程文件已升级"
+            title = project_io.last_migration_title() or "项目文件已升级"
             FramelessMessageBox.information(self, title, notice)
 
     def _save_project(self) -> bool:
         """保存当前工程；返回是否成功（临时工程走另存为，取消选路径视为未保存）。"""
         if project_io.is_transient():
             # 首次保存：临时工程还没有文件，选好位置后转为正式工程
-            target = self._prompt_save_as_path("保存工程")
+            target = self._prompt_save_as_path("保存项目")
             if target is None:
                 return False
             return self._save_as_target(target, "保存失败")
@@ -1700,7 +1702,7 @@ class MainWindow(QMainWindow):
         if not file_association.is_supported():
             FramelessMessageBox.information(
                 self,
-                "关联 .stn2 工程文件",
+                "关联 .stn2 项目文件",
                 "文件关联功能目前只支持 Windows。",
             )
             return
@@ -1715,14 +1717,14 @@ class MainWindow(QMainWindow):
             program = file_association.application_display_path()
             icon = file_association.icon_target_path()
         except Exception as error:  # noqa: BLE001 - 只提示，不打断主流程
-            self._error("关联 .stn2 工程文件", str(error))
+            self._error("关联 .stn2 项目文件", str(error))
             return
 
         approved = (
             FramelessMessageBox.question(
                 self,
-                "关联 .stn2 工程文件",
-                "将把 .stn2 工程文件设为用当前程序打开，并把系统里的 .stn2\n"
+                "关联 .stn2 项目文件",
+                "将把 .stn2 项目文件设为用当前程序打开，并把系统里的 .stn2\n"
                 "文件图标换成新的金色图标。\n\n"
                 f"程序：{program}\n"
                 f"图标：{icon}\n\n"
@@ -1763,7 +1765,7 @@ class MainWindow(QMainWindow):
         FramelessMessageBox.information(
             self,
             "关联成功",
-            ".stn2 工程文件已关联到 Section 2.0，文件图标也已更新。"
+            ".stn2 项目文件已关联到 Section 2.0，文件图标也已更新。"
             f"{default_note}\n\n"
             f"图标：{result.icon_path}\n\n"
             "如果资源管理器没有立即刷新图标，请稍等几秒或重新打开一个文件夹。"
@@ -1774,7 +1776,7 @@ class MainWindow(QMainWindow):
         # 内测版额外标注渠道并提醒备份：同事拿到的包可能不是正式数据格式
         channel = "内测版" if IS_PRERELEASE else "正式版"
         notice = (
-            "<br><br><b>这是内测版本，请先备份工程数据后再试用。</b><br>"
+            "<br><br><b>这是内测版本，请先备份项目数据后再试用。</b><br>"
             "反馈问题时请附上上面的完整版本号。"
             if IS_PRERELEASE
             else ""
@@ -1784,7 +1786,7 @@ class MainWindow(QMainWindow):
             "关于 Section",
             f"{APP_DISPLAY_NAME}　版本 {APP_VERSION}（{channel}）<br><br>"
             "线性工程（市政管道）工程量计算软件，Python + PySide6 重写版。<br>"
-            "工程文件：.stn2（1.0 兼容头 + JSON 数据体；.stn 为 1.0 旧版文件）<br><br>"
+            "项目文件：.stn2（1.0 兼容头 + JSON 数据体；.stn 为 1.0 旧版文件）<br><br>"
             "参考初代 C# 版 section 1.2.2.171220_beta。"
             f"{notice}",
         )
@@ -1825,7 +1827,7 @@ class MainWindow(QMainWindow):
         try:
             project_io.close_project()
         except Exception as error:  # pragma: no cover - 退出路径不阻塞
-            self._set_status(f"关闭工程时出错：{error}", 5000)
+            self._set_status(f"关闭项目时出错：{error}", 5000)
         # 撤销防抖调度器：窗口销毁后 QTimer 随之删除，恢复同步写避免悬空调用
         project_io.set_flush_scheduler(None)
         super().closeEvent(event)

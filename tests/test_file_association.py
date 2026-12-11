@@ -214,12 +214,12 @@ def test_application_command_for_dev_runs_main_script(monkeypatch) -> None:
 
 
 def test_help_menu_has_association_action(qapp) -> None:
-    """帮助菜单里有「关联 .stn2 工程文件…」入口，文件菜单里不再放。"""
+    """帮助菜单里有「关联 .stn2 项目文件…」入口，文件菜单里不再放。"""
     from app.views.main_window import MainWindow
 
     window = MainWindow()
     try:
-        assert "关联 .stn2 工程文件" in window._act_associate.text()
+        assert "关联 .stn2 项目文件" in window._act_associate.text()
         menubar = (
             window.menuBar() if window._title_bar is None else window._title_bar.menu_bar
         )

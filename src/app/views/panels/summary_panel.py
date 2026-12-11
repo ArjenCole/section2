@@ -372,7 +372,7 @@ class SummaryPanel(QObject):
             return [self._make_segment_node(segment, "1", 0)]
         root = _CostNode(
             seq="1",
-            name=project_io.project_name() or "未命名工程",
+            name=project_io.project_name() or "未命名项目",
             key=(KIND_PROJECT, None),
             indent=0,
         )

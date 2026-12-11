@@ -74,7 +74,7 @@ class McpSettingsDialog(FramelessDialog):
         hint = QLabel(
             "把 Section 2.0 的全部工具暴露给外部 AI 客户端（Claude Desktop / Cursor / "
             "Codex / Cline / WorkBuddy…）。服务仅监听 127.0.0.1（本机回环），"
-            "访问需要 Bearer token；工程仍由桌面应用持有，界面会实时刷新。"
+            "访问需要 Bearer token；项目仍由桌面应用持有，界面会实时刷新。"
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)

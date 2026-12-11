@@ -2543,7 +2543,7 @@ class UnitPanel(QWidget):
                 self._vm.remove_element(element_id)
         verb = "剪切" if cut else "复制"
         bus().status_message.emit(
-            f"已{verb} {len(items)} 项到剪贴板（跨工程文件可用）。", 4000
+            f"已{verb} {len(items)} 项到剪贴板（跨项目文件可用）。", 4000
         )
 
     def _cut_elements(self) -> None:

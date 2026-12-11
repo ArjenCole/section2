@@ -218,7 +218,7 @@ class Meta(Base):
 
 
 class BasicInfo(Base):
-    """工程基本信息（对应旧版 mcBasicInfo），单行表。"""
+    """项目基本信息（对应旧版 mcBasicInfo），单行表。"""
 
     __tablename__ = "basic_info"
 

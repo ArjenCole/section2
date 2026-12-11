@@ -146,10 +146,10 @@ def parse_legacy(path: str | Path, report: MigrationReport | None = None) -> tup
     try:
         tree = etree.parse(str(source))
     except etree.XMLSyntaxError as error:
-        raise MigrationError(f"旧工程文件不是有效的 XML：{error}") from error
+        raise MigrationError(f"旧版项目文件不是有效的 XML：{error}") from error
     root = tree.getroot()
     if root.tag != "Root":
-        raise MigrationError("旧工程文件缺少 Root 根元素，无法识别。")
+        raise MigrationError("旧版项目文件缺少 Root 根元素，无法识别。")
 
     legacy = LegacyProject()
     version_node = root.find("Assembly/Version")

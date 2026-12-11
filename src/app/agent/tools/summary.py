@@ -96,7 +96,7 @@ def register(registry: ToolRegistry) -> None:
             {"type": "object", "properties": {
                 "path": {"type": "string"},
                 "kind": {"type": "string", "enum": ["定额", "清单"], "default": "定额"},
-                "unit_id": {"type": "integer", "description": "省略=全工程"}},
+                "unit_id": {"type": "integer", "description": "省略=全项目"}},
              "required": ["path", "kind"]},
             tool_export_excel,
         )

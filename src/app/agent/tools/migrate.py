@@ -41,7 +41,7 @@ def _legacy_counts(legacy) -> dict:
 def tool_inspect_legacy_project(arguments: dict) -> dict:
     path = str(arguments.get("path") or "").strip()
     if not path:
-        raise ToolError("请提供旧工程 .stn 文件路径。")
+        raise ToolError("请提供旧版项目 .stn 文件路径。")
     # 延迟 import：迁移包只在工具被调用时进内存（架构约束见迁移计划 §0.1.1）
     from app.services import legacy_migration
 
@@ -65,7 +65,7 @@ def tool_migrate_legacy_project(arguments: dict) -> dict:
     check_write_path(target)
     if project_io.is_open():
         raise ToolError(
-            "迁移会切换数据库连接：请先 close_project（或让用户在界面关闭当前工程）后再迁移。"
+            "迁移会切换数据库连接：请先 close_project（或让用户在界面关闭当前项目）后再迁移。"
         )
     from app.services import legacy_migration
 
@@ -97,7 +97,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "inspect_legacy_project",
-            "只读预览旧 .stn 工程（计数/原则名），不写任何文件。只读。",
+            "只读预览旧 .stn 项目（计数/原则名），不写任何文件。只读。",
             {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             tool_inspect_legacy_project, read_only=True,
         )
@@ -105,7 +105,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "migrate_legacy_project",
-            "把旧版 1.0 .stn 工程迁移为 2.0 的 .stn2 格式（需先关闭当前工程；返回迁移报告）。写操作。",
+            "把旧版 1.0 .stn 项目迁移为 2.0 的 .stn2 格式（需先关闭当前项目；返回迁移报告）。写操作。",
             {"type": "object", "properties": {
                 "source_path": {"type": "string"},
                 "target_path": {"type": "string", "description": "默认与源文件同名 .stn2"}},

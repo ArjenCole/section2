@@ -215,7 +215,7 @@ def tree_dict() -> dict:
     from app.services import project_io
 
     if not project_io.is_open():
-        raise ToolError("当前没有打开的工程，请先 open_project。")
+        raise ToolError("当前没有打开的项目，请先 open_project。")
     info = project_io.basic_info()
     segments: list[dict] = []
     for segment in project_io.segments():

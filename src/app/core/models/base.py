@@ -122,7 +122,7 @@ def create_working_database() -> Path:
     工作库是每次打开工程的临时载体，真正的工程文件（.stn2）由
     services.project_io / stn_format 负责。返回工作库路径。
     """
-    ensure_main_thread("新建工程数据库")
+    ensure_main_thread("新建项目数据库")
     from app.core.models import models  # noqa: F401  建表前先注册全部表
 
     close_database()
@@ -172,7 +172,7 @@ def _make_engine(path: Path) -> Engine:
 
 
 def _bind(engine: Engine, path: Path) -> None:
-    ensure_main_thread("绑定工程数据库")
+    ensure_main_thread("绑定项目数据库")
     global _engine, _session_factory, _path, _session
     _engine = engine
     _path = Path(path)
@@ -182,7 +182,7 @@ def _bind(engine: Engine, path: Path) -> None:
 
 def close_database() -> None:
     """关闭会话、释放引擎并删除临时工作库；调用后工程处于“未打开”状态。"""
-    ensure_main_thread("关闭工程数据库")
+    ensure_main_thread("关闭项目数据库")
     global _engine, _session_factory, _path, _session
     if _session is not None:
         try:
@@ -214,9 +214,9 @@ def is_open() -> bool:
 
 def session() -> Session:
     """当前工程的共享会话（只能在界面主线程使用）。"""
-    ensure_main_thread("访问工程数据库")
+    ensure_main_thread("访问项目数据库")
     if _session is None:
-        raise NoProjectOpenError("尚未打开工程。")
+        raise NoProjectOpenError("尚未打开项目。")
     return _session
 
 
@@ -226,7 +226,7 @@ def commit() -> None:
     updated_at 与业务修改写进同一事务（原先分两次 commit，每次编辑都多一趟
     BEGIN/COMMIT 往返；同一事务还保证时间戳与内容原子一致）。
     """
-    ensure_main_thread("保存工程数据")
+    ensure_main_thread("保存项目数据")
     if _session is None:
         return
     set_meta("updated_at", datetime.now().isoformat(timespec="seconds"))
@@ -247,7 +247,7 @@ def get_meta_with(target: Session, key: str, default: str = "") -> str:
 
 def set_meta(key: str, value: str, *, commit_now: bool = False) -> None:
     """写 meta 表某项。"""
-    ensure_main_thread("写入工程元数据")
+    ensure_main_thread("写入项目元数据")
     from app.core.models import models
 
     if _session is None:

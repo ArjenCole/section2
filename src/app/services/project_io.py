@@ -89,7 +89,7 @@ class ProjectLockedError(ProjectIoError):
         if self.opened_at:
             owner.append(self.opened_at)
         super().__init__(
-            "该工程已被打开，不能同时编辑。\n"
+            "该项目已被打开，不能同时编辑。\n"
             f"打开者：{'，'.join(owner)}\n"
             f"锁文件：{lock_path(self.path)}\n"
             "若确认没有其他人在使用（例如上次异常退出），删除锁文件后重试。"
@@ -103,10 +103,10 @@ class ProjectLockWriteError(ProjectIoError):
         self.path = Path(path)
         self.lock = lock_path(path)
         super().__init__(
-            f"无法在工程目录创建锁文件：\n{self.lock}\n"
+            f"无法在项目目录创建锁文件：\n{self.lock}\n"
             f"原因：{error}\n"
-            "工程所在目录可能只读、无写入权限或磁盘已满。"
-            "请检查目录权限，或把工程另存到可写目录后再试。"
+            "项目所在目录可能只读、无写入权限或磁盘已满。"
+            "请检查目录权限，或把项目另存到可写目录后再试。"
         )
 
 
@@ -398,7 +398,7 @@ def new_project(spec: NewProjectSpec) -> Path | None:
     """
     global _original_path, _backup_done_for_session
 
-    ensure_main_thread("新建工程")
+    ensure_main_thread("新建项目")
     path = Path(spec.path) if spec.path is not None else None
     close_project()
     orm.create_working_database()
@@ -428,7 +428,7 @@ def new_project(spec: NewProjectSpec) -> Path | None:
 
 
 def _seed_new_project(spec: NewProjectSpec) -> None:
-    """往刚建好的空库里写工程信息、标段/单位工程与默认原则。"""
+    """往刚建好的空库里写项目信息、标段/单位工程与默认原则。"""
     session = orm.session()
     session.add(
         BasicInfo(
@@ -457,7 +457,7 @@ def _structure_upgrade_notice(file_version: int, app_version: str) -> str:
     2.0 程序保存的，提示里要说清“由哪个版本保存”，并且只列它之后的结构变化。
     """
     lines = [
-        f"工程文件是旧结构（file_version {file_version}）保存的，"
+        f"项目文件是旧结构（file_version {file_version}）保存的，"
         f"已升级到当前结构（file_version {STN_FILE_VERSION}）。",
         (
             f"该文件由 Section {app_version} 保存（2.0 内测版），内容已按当前结构读取。"
@@ -496,10 +496,10 @@ def open_project(path: str | Path) -> Path | None:
     global _original_path, _backup_done_for_session
     global _last_migration_notice, _last_migration_title
 
-    ensure_main_thread("打开工程")
+    ensure_main_thread("打开项目")
     target = Path(path)
     if not target.exists():
-        raise ProjectIoError(f"工程文件不存在：{target}")
+        raise ProjectIoError(f"项目文件不存在：{target}")
 
     reopening_same = (
         _original_path is not None
@@ -511,14 +511,14 @@ def open_project(path: str | Path) -> Path | None:
         if stn_format.looks_like_2_0_file(target):
             raise ProjectIoError(
                 f"“{target.name}”的后缀名是 .stn，2.0 会把 .stn 一律当作 1.0 旧版文件。\n"
-                "这个文件实际是 2.0 格式（内测阶段用 .stn 保存的工程），"
+                "这个文件实际是 2.0 格式（内测阶段用 .stn 保存的项目），"
                 "2.0 已不再兼容这种文件。"
             )
         if not stn_format.looks_like_legacy_file(target):
             # 后缀对，但内容既不是 1.0 也不是 2.0（损坏 / 改了扩展名的其它文件）。
             # 不能交给迁移器：它会把没有旧节点的 XML 读成空工程，静默丢数据。
             raise orm.NotAProjectFileError(
-                f"不是有效的 1.0 工程文件：{target}\n"
+                f"不是有效的 1.0 项目文件：{target}\n"
                 "文件缺少 1.0 的 Root / Assembly/Version 头。"
             )
         if not reopening_same:
@@ -537,7 +537,7 @@ def open_project(path: str | Path) -> Path | None:
     except orm.NotAProjectFileError as error:
         if stn_format.looks_like_legacy_file(target):
             raise ProjectIoError(
-                f"“{target.name}”的内容是 1.0 旧版工程，但后缀名是 .stn2。\n"
+                f"“{target.name}”的内容是 1.0 旧版项目，但后缀名是 .stn2。\n"
                 "2.0 只把 .stn 当作 1.0 文件；请把后缀名改为 .stn 后再打开。"
             ) from error
         raise
@@ -559,7 +559,7 @@ def open_project(path: str | Path) -> Path | None:
             orm.close_database()
             if isinstance(error, orm.ProjectFileError):
                 raise
-            raise ProjectIoError(f"打开工程失败：{error}") from error
+            raise ProjectIoError(f"打开项目失败：{error}") from error
     except Exception:
         release_lock(target)
         raise
@@ -569,7 +569,7 @@ def open_project(path: str | Path) -> Path | None:
         _last_migration_notice = _structure_upgrade_notice(
             file_version, str(document.data.get("app_version") or "")
         )
-        _last_migration_title = "工程文件结构已升级"
+        _last_migration_title = "项目文件结构已升级"
     _original_path = target
     _backup_done_for_session = False
     undo_stack.reset(stn_codec.dump_database())
@@ -587,7 +587,7 @@ def open_legacy_project(path: str | Path) -> None:
     global _original_path, _backup_done_for_session
     global _last_migration_notice, _last_migration_title
 
-    ensure_main_thread("打开旧版工程")
+    ensure_main_thread("打开旧版项目")
     source = Path(path)
     migration_module = None
     try:
@@ -604,9 +604,9 @@ def open_legacy_project(path: str | Path) -> None:
             error, migration_module.MigrationError
         ):
             raise orm.NotAProjectFileError(
-                f"不是有效的 1.0 工程文件：{source}\n{error}"
+                f"不是有效的 1.0 项目文件：{source}\n{error}"
             ) from error
-        raise ProjectIoError(f"打开旧版工程失败：{error}") from error
+        raise ProjectIoError(f"打开旧版项目失败：{error}") from error
     _original_path = None
     _backup_done_for_session = False
     try:
@@ -620,9 +620,9 @@ def open_legacy_project(path: str | Path) -> None:
         f"打开的是老版本（{report.schema_version or '版本未知'}）文件，"
         "已自动转译为 2.0 格式。\n"
         f"{backup_note}\n"
-        "当前工程尚未保存到文件，原文件不会被覆盖；请用「另存为」保存为新的 .stn2 工程。"
+        "当前项目尚未保存到文件，原文件不会被覆盖；请用「另存为」保存为新的 .stn2 项目。"
     )
-    _last_migration_title = "已转译旧版工程"
+    _last_migration_title = "已转译旧版项目"
     # 转译结果只进临时工作库：内容尚未保存到任何文件，不设保存点（标题带 *）
     undo_stack.reset(stn_codec.dump_database(), saved=False)
 
@@ -646,9 +646,9 @@ def save() -> Path | None:
     临时工程（尚未保存过）没有可保存的文件，由界面层引导用户
     走另存为流程选择保存位置。
     """
-    ensure_main_thread("保存工程")
+    ensure_main_thread("保存项目")
     if _original_path is None:
-        raise ProjectIoError("工程尚未保存过，请先选择保存位置。")
+        raise ProjectIoError("项目尚未保存过，请先选择保存位置。")
     if not orm.is_open():
         return None
     orm.commit()
@@ -665,9 +665,9 @@ def save_as(path: str | Path) -> Path:
     之后继续在新文件上工作；工作库保持不变，无需重开。"""
     global _original_path, _backup_done_for_session
 
-    ensure_main_thread("另存工程")
+    ensure_main_thread("另存项目")
     if not orm.is_open():
-        raise ProjectIoError("尚未打开工程，无法另存为。")
+        raise ProjectIoError("尚未打开项目，无法另存为。")
     old_path = _original_path
     was_transient = old_path is None
     target = with_project_suffix(path)
@@ -725,7 +725,7 @@ def close_project() -> Path | None:
     global _original_path, _backup_done_for_session
     global _last_migration_notice, _last_migration_title
 
-    ensure_main_thread("关闭工程")
+    ensure_main_thread("关闭项目")
     path = _original_path
     if not orm.is_open():
         _original_path = None
@@ -761,7 +761,7 @@ def commit() -> None:
     连续录数不再每格写一次全文件；未注入调度器（headless / 测试）时保持
     同步写。
     """
-    ensure_main_thread("保存工程数据")
+    ensure_main_thread("保存项目数据")
     if not orm.is_open():
         return
     orm.commit()
@@ -878,7 +878,7 @@ def _write_project_file(path: Path | None = None, *, data: dict | None = None) -
     """
     target = Path(path) if path is not None else _original_path
     if target is None:
-        raise ProjectIoError("尚未确定工程文件路径。")
+        raise ProjectIoError("尚未确定项目文件路径。")
     stn_format.write_stn(target, data if data is not None else stn_codec.dump_database())
     return target
 
@@ -924,7 +924,7 @@ def update_basic_info(
     project_index: str | None = None,
     author: str | None = None,
 ) -> bool:
-    """更新工程基本信息（项目名称 / 项目编号 / 编制人），有改动时落盘并返回 True。
+    """更新项目基本信息（项目名称 / 项目编号 / 编制人），有改动时落盘并返回 True。
 
     只改传入的字段（``None`` = 保持不变）。写入走 :func:`commit`，因此自动保存、
     撤销快照与 `.stn2` 头部 ``mcBasicInfo`` 的镜像都会同步更新。项目名称是
@@ -1302,7 +1302,7 @@ def delete_enclosure(enclosure_id: int, replacement: str | None = None) -> str |
     原则（缺省取其余原则的最后一条），调用方负责先弹确认框。
     """
     if not orm.is_open():
-        return "尚未打开工程。"
+        return "尚未打开项目。"
     enclosure = orm.session().get(PcpEnclosure, enclosure_id)
     if enclosure is None:
         return None
@@ -1320,7 +1320,7 @@ def delete_enclosure(enclosure_id: int, replacement: str | None = None) -> str |
 def delete_foundation(foundation_id: int, replacement: str | None = None) -> str | None:
     """删除地基原则（原版 mscCtrl.Delete 语义），引用并入另一条。"""
     if not orm.is_open():
-        return "尚未打开工程。"
+        return "尚未打开项目。"
     foundation = orm.session().get(PcpFoundation, foundation_id)
     if foundation is None:
         return None
@@ -1338,7 +1338,7 @@ def delete_foundation(foundation_id: int, replacement: str | None = None) -> str
 def delete_precipitation(precipitation_id: int, replacement: str | None = None) -> str | None:
     """删除降水原则，引用并入另一条。"""
     if not orm.is_open():
-        return "尚未打开工程。"
+        return "尚未打开项目。"
     precipitation = orm.session().get(PcpPrecipitation, precipitation_id)
     if precipitation is None:
         return None
@@ -1356,7 +1356,7 @@ def delete_precipitation(precipitation_id: int, replacement: str | None = None) 
 def delete_width(width_id: int, replacement: str | None = None) -> str | None:
     """删除面宽原则，引用并入另一条。"""
     if not orm.is_open():
-        return "尚未打开工程。"
+        return "尚未打开项目。"
     width = orm.session().get(PcpWidth, width_id)
     if width is None:
         return None

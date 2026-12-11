@@ -67,30 +67,30 @@ def tool_create_project(arguments: dict) -> dict:
             "info": _project_info(),
             "tree": tree_dict(),
         },
-        "summary": f"已新建工程“{spec.project_name}”",
+        "summary": f"已新建项目“{spec.project_name}”",
     }
 
 
 def tool_open_project(arguments: dict) -> dict:
     path_text = str(arguments.get("path") or "").strip()
     if not path_text:
-        raise ToolError("请提供工程文件路径 path（.stn2；.stn 为 1.0 旧版文件）。")
+        raise ToolError("请提供项目文件路径 path（.stn2；.stn 为 1.0 旧版文件）。")
     target = Path(path_text)
     current = project_io.current_path()
     if current is not None and target.resolve() == Path(current).resolve():
-        return {"ok": True, "data": _project_info(), "summary": "工程已打开"}
+        return {"ok": True, "data": _project_info(), "summary": "项目已打开"}
     if project_io.is_open() and project_io.is_transient():
-        raise ToolError("当前是尚未保存的临时工程：请先在界面保存或关闭后再切换工程。")
+        raise ToolError("当前是尚未保存的临时项目：请先在界面保存或关闭后再切换项目。")
     opened = project_io.open_project(target)
     bus().project_opened.emit(str(opened) if opened else "")
     notice = project_io.last_migration_notice()
     if opened is not None:
-        summary = f"已打开工程：{opened}"
+        summary = f"已打开项目：{opened}"
     else:
         summary = (
-            f"已打开旧版工程并自动转译（临时工程，尚未保存，原文件已备份）：{target}"
+            f"已打开旧版项目并自动转译（临时项目，尚未保存，原文件已备份）：{target}"
             if notice
-            else "已打开临时工程"
+            else "已打开临时项目"
         )
     return {
         "ok": True,
@@ -102,7 +102,7 @@ def tool_open_project(arguments: dict) -> dict:
 def tool_close_project(arguments: dict) -> dict:
     require_open()
     if project_io.is_transient():
-        raise ToolError("当前是尚未保存的临时工程，关闭会丢失数据：请在界面中保存或关闭。")
+        raise ToolError("当前是尚未保存的临时项目，关闭会丢失数据：请在界面中保存或关闭。")
     path = project_io.close_project()
     bus().project_closed.emit()
     return {"ok": True, "data": {"path": str(path) if path else ""}}
@@ -111,7 +111,7 @@ def tool_close_project(arguments: dict) -> dict:
 def tool_save_project(arguments: dict) -> dict:
     require_open()
     if project_io.is_transient():
-        raise ToolError("临时工程尚未保存过：请用 save_project_as 指定保存路径。")
+        raise ToolError("临时项目尚未保存过：请用 save_project_as 指定保存路径。")
     path = project_io.save()
     if path is not None:
         bus().project_saved.emit(str(path))
@@ -150,14 +150,14 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "create_project",
-            "新建工程（临时工程或指定 .stn2 路径），自动创建标段/单位工程与四类默认原则。写操作。",
+            "新建项目（临时项目或指定 .stn2 路径），自动创建标段/单位工程与四类默认原则。写操作。",
             {
                 "type": "object",
                 "properties": {
-                    "project_name": {"type": "string", "description": "工程名称"},
+                    "project_name": {"type": "string", "description": "项目名称"},
                     "project_index": {"type": "string", "description": "项目编号", "default": "001"},
                     "author": {"type": "string", "description": "编制人（默认当前系统用户）"},
-                    "path": {"type": "string", "description": "工程文件路径；省略=临时工程（首次保存再定路径）"},
+                    "path": {"type": "string", "description": "项目文件路径；省略=临时项目（首次保存再定路径）"},
                     "segment_names": {"type": "array", "items": {"type": "string"},
                                       "description": "标段名称列表，默认 [新建标段]"},
                     "unit_names": {"type": "array", "items": {"type": "string"},
@@ -178,7 +178,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "open_project",
-            "打开工程文件（.stn2 为 2.0 文件，抢锁重建工作库；.stn 为 1.0 旧文件，自动转译为临时工程并备份原文件）。写操作（会话）。",
+            "打开项目文件（.stn2 为 2.0 文件，抢锁重建工作库；.stn 为 1.0 旧文件，自动转译为临时项目并备份原文件）。写操作（会话）。",
             {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             tool_open_project,
         )
@@ -186,7 +186,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "close_project",
-            "关闭当前工程（先 commit 落盘并释放锁）。写操作（会话）。",
+            "关闭当前项目（先 commit 落盘并释放锁）。写操作（会话）。",
             {"type": "object", "properties": {}},
             tool_close_project,
         )
@@ -194,7 +194,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "save_project",
-            "保存当前工程并创建备份。写操作。",
+            "保存当前项目并创建备份。写操作。",
             {"type": "object", "properties": {}},
             tool_save_project,
         )
@@ -202,7 +202,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "save_project_as",
-            "另存为（临时工程的首次保存也走这里）。写操作。",
+            "另存为（临时项目的首次保存也走这里）。写操作。",
             {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
             tool_save_project_as,
         )
@@ -210,7 +210,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "get_project_info",
-            "读取当前工程信息（名称/编号/编制人/路径/结构版本/备份数量）。只读。",
+            "读取当前项目信息（名称/编号/编制人/路径/结构版本/备份数量）。只读。",
             {"type": "object", "properties": {}},
             tool_get_project_info,
             read_only=True,
@@ -219,7 +219,7 @@ def register(registry: ToolRegistry) -> None:
     registry.register(
         Tool(
             "list_recent_projects",
-            "列出最近打开的工程（仅返回仍存在的文件）。只读。",
+            "列出最近打开的项目（仅返回仍存在的文件）。只读。",
             {"type": "object", "properties": {}},
             tool_list_recent_projects,
             read_only=True,

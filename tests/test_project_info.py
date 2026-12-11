@@ -2,9 +2,10 @@
 
 覆盖：
 
-* 编辑菜单里挂有「项目基本信息…」，未开工程禁用、开工程启用；
+* 编辑菜单里挂有「项目基本信息…」（图标与工具栏「基本信息」同款），
+  未开项目禁用、开项目启用；
 * 工具栏「基本信息」按钮（brackets 同款图标）取代新增标段 / 新增单位工程；
-* 对话框窗体形式参照 brackets（「工程信息」分组框），字段仍只有三项；
+* 对话框窗体形式参照 brackets（「项目信息」分组框），字段仍只有三项；
 * 确认后写回 BasicInfo、刷新树根节点与窗口标题；
 * 项目结构树根节点重命名同步修改项目名称（见 test_tree_inline_rename）。
 """
@@ -62,13 +63,13 @@ def test_dialog_rejects_empty_project_name(qapp, monkeypatch) -> None:
 
 
 def test_dialog_uses_brackets_group_box_with_three_rows(qapp) -> None:
-    """窗体形式参照 brackets：字段收在「工程信息」分组框里，且仍只有三项。"""
+    """窗体形式参照 brackets：字段收在「项目信息」分组框里，且仍只有三项。"""
     from PySide6.QtWidgets import QFormLayout, QGroupBox
 
     dialog = ProjectInfoDialog(None, project_name="工程")
     try:
         boxes = dialog.findChildren(QGroupBox)
-        assert [box.title() for box in boxes] == ["工程信息"]
+        assert [box.title() for box in boxes] == ["项目信息"]
         form = boxes[0].layout()
         assert isinstance(form, QFormLayout)
         assert form.rowCount() == 3
@@ -115,8 +116,11 @@ def test_edit_menu_project_info_updates_basic_info_tree_and_title(qapp, project,
         qapp.processEvents()
 
         assert window._act_project_info in window._edit_menu.actions()
-        # 编辑菜单第一行就是「项目基本信息…」
+        # 编辑菜单第一行就是「项目基本信息…」，图标与工具栏「基本信息」同款
         assert window._edit_menu.actions()[0] is window._act_project_info
+        assert window._act_project_info.text() == "项目基本信息(&I)…"
+        assert window._act_project_info.data() == "file-text"
+        assert not window._act_project_info.icon().isNull()
         assert window._act_project_info.isEnabled()
 
         captured: dict = {}
@@ -155,7 +159,7 @@ def test_edit_menu_project_info_updates_basic_info_tree_and_title(qapp, project,
         )
         root = window._tree_panel._tree.topLevelItem(0)
         assert root.text(0) == "改后的工程"
-        # 窗口标题只显示工程文件名（Quotor 同款），项目名称变化不进标题；
+        # 窗口标题只显示项目文件名（Quotor 同款），项目名称变化不进标题；
         # 改名是一次未显式保存的修改，标题带 * 星号
         assert window.windowTitle() == "*测试工程.stn2"
     finally:
@@ -164,7 +168,7 @@ def test_edit_menu_project_info_updates_basic_info_tree_and_title(qapp, project,
 
 
 def test_project_info_action_disabled_without_project(qapp) -> None:
-    """未打开工程时菜单项与工具栏「基本信息」都不可用（与其它工程级动作一致）。"""
+    """未打开项目时菜单项与工具栏「基本信息」都不可用（与其它工程级动作一致）。"""
     window = MainWindow()
     try:
         assert not window._act_project_info.isEnabled()

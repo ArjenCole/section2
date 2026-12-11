@@ -89,11 +89,11 @@ PROJECT_SUFFIX = ".stn2"
 #: 1.0 旧版工程文件后缀。2.0 打开它时自动转译为临时工程，不覆盖原文件。
 LEGACY_PROJECT_SUFFIX = ".stn"
 #: 保存对话框只提供 2.0 后缀；打开对话框同时允许 1.0 旧版文件。
-PROJECT_FILE_FILTER = "Section 2.0 工程 (*.stn2)"
+PROJECT_FILE_FILTER = "Section 2.0 项目 (*.stn2)"
 PROJECT_OPEN_FILE_FILTER = (
-    "Section 工程 (*.stn2 *.stn);;"
-    "Section 2.0 工程 (*.stn2);;"
-    "Section 1.0 旧版工程 (*.stn);;"
+    "Section 项目 (*.stn2 *.stn);;"
+    "Section 2.0 项目 (*.stn2);;"
+    "Section 1.0 旧版项目 (*.stn);;"
     "所有文件 (*)"
 )
 
