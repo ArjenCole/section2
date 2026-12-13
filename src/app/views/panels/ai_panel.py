@@ -523,7 +523,7 @@ class _AttachmentChip(QFrame):
             "QFrame { background: transparent; border: 1px solid"
             f" {colors.border}; border-radius: 10px; }}\n"
             "QFrame QLabel { background: transparent; border: none; }\n"
-            "QFrame QToolButton { background: transparent; border: none;"
+            "QFrame QToolButton { background: transparent; border: none; padding: 0;"
             f" color: {colors.text_secondary}; font-weight: 600; }}\n"
             f"QFrame QToolButton:hover {{ color: {colors.text_primary}; }}"
         )
@@ -729,7 +729,13 @@ class AiPanel(QWidget):
         self._attach_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._attach_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._attach_btn.setFixedSize(30, 30)  # 与右侧模型/发送按钮同高，占满按钮行
-        self._attach_btn.setStyleSheet("QToolButton { border: none; background: transparent; }")
+        self._attach_btn.setIconSize(QSize(16, 16))
+        # 必须显式 padding: 0：主题里的 QToolButton 规则带 padding 6px 10px
+        # （Quotor 只对工具栏里的 QToolButton 加这条），30px 的按钮被内边距挤得
+        # 只剩 10×18 的内容区，📎 图标会被裁成 10×10——比 Quotor 的 16×16 小一圈
+        self._attach_btn.setStyleSheet(
+            "QToolButton { border: none; background: transparent; padding: 0; }"
+        )
         self._attach_btn.setToolTip(
             "上传文件（Excel / Word / CSV / 文本…）\n"
             "发送时 AI 先按你的要求提取文件数据，再结合要求操作软件。"
