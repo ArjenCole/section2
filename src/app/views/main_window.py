@@ -690,6 +690,10 @@ class MainWindow(QMainWindow):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
+        # AI 面板左侧那条线要贴着展开/收起竖条画（线落在 6px 抓取区的右缘）：
+        # 竖条悬停时铺满 bg_hover，线若居中就会在两者之间空出 3px 背景。
+        # Quotor 的手柄只有 1px、线与竖条本来就贴着，观感才一致。
+        splitter.set_handle_line_at_end(2)
         self._splitter = splitter
         self.setCentralWidget(splitter)
 

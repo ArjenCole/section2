@@ -91,6 +91,43 @@ def test_handle_line_highlights_on_hover(splitter):
     assert _same(line_color(), colors.border_focus)
 
 
+def test_ai_handle_line_is_flush_with_toggle_bar(qapp):
+    """AI 面板左侧的线贴着手柄右缘：展开/收起竖条的悬停底色与线之间没有空隙。
+
+    手柄抓取区 6px（否则鼠标落不上去、悬停高亮形同虚设），线若画在正中，
+    竖条铺满 ``bg_hover`` 后两者之间会空出 3px 背景色——Quotor 的手柄只有
+    1px、线与竖条本来就贴着，所以这里把线画在抓取区最右一列。
+    """
+    from app.views.main_window import MainWindow
+
+    window = MainWindow()
+    window.resize(1440, 900)
+    window.show()
+    try:
+        window._apply_ai_visible(True, initial=True)
+        qapp.processEvents()
+
+        handle = window._splitter.handle(2)  # 中间页 | AI 容器 之间的手柄
+        assert isinstance(handle, LineSplitterHandle)
+        assert handle.line_at_end()
+        assert _painted_columns(handle) == [handle.width() - 1]
+
+        colors = ThemeManager.instance().current()
+        window._ai_toggle._hovered = True
+        window._ai_toggle.update()
+        qapp.processEvents()
+
+        image = window.grab().toImage()
+        y = handle.height() // 2
+        origin = handle.mapTo(window, handle.rect().topLeft())
+        line_x = origin.x() + handle.width() - 1
+        bar_x = origin.x() + handle.width()  # 竖条的第一列，紧邻线
+        assert _same(QColor(image.pixelColor(line_x, y)), colors.border)
+        assert _same(QColor(image.pixelColor(bar_x, y)), colors.bg_hover)
+    finally:
+        window.close()
+
+
 def test_toggle_bar_background_and_arrow_follow_hover(qapp):
     """竖条平时透明（只有箭头），悬停时整条铺 bg_hover、箭头提亮。"""
     bar = DragToggleBar()

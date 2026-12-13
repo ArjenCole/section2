@@ -43,12 +43,20 @@ _CORNER_RADIUS = 8
 
 
 class LineSplitterHandle(QSplitterHandle):
-    """只画 1px 线的分割手柄；悬停/拖拽时线变强调色。"""
+    """只画 1px 线的分割手柄；悬停/拖拽时线变强调色。
+
+    ``line_at_end``：线画在抓取区的末端（右/下）而不是居中。AI 面板左侧那条
+    手柄要贴着自己右边那根展开/收起竖条：竖条悬停时铺满 ``bg_hover``，线若
+    居中，两者之间会空出 ``(抓取区宽度 - 1) / 2`` 像素的背景（6px 抓取区就是
+    3px 的空隙）；贴到末端后线与竖条的悬停底色直接相邻，和 Quotor（那里手柄
+    只有 1px、线与竖条本来就贴着）的观感一致。
+    """
 
     def __init__(self, orientation: Qt.Orientation, parent: QSplitter) -> None:
         super().__init__(orientation, parent)
         self._hovered = False
         self._dragging = False
+        self._line_at_end = False
         if orientation == Qt.Orientation.Horizontal:
             self.setCursor(Qt.CursorShape.SplitHCursor)
         else:
@@ -60,6 +68,14 @@ class LineSplitterHandle(QSplitterHandle):
         ThemeManager.instance().theme_changed.connect(self._on_theme_changed)
 
     # ------------------------------------------------------------------ 状态
+    def set_line_at_end(self, at_end: bool) -> None:
+        """线贴抓取区末端（右/下）而不是居中。"""
+        self._line_at_end = at_end
+        self.update()
+
+    def line_at_end(self) -> bool:
+        return self._line_at_end
+
     def _active(self) -> bool:
         """悬停中，或正在被拖动（拖动时鼠标可能已经移出手柄）。"""
         return self._hovered or self._dragging
@@ -95,18 +111,40 @@ class LineSplitterHandle(QSplitterHandle):
         # 线是 1px 的整数矩形，关抗锯齿才不会糊成 2px 灰带
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         if self.orientation() == Qt.Orientation.Horizontal:
-            x = (self.width() - 1) // 2
+            x = self.width() - 1 if self._line_at_end else (self.width() - 1) // 2
             painter.fillRect(x, 0, 1, self.height(), color)
         else:
-            y = (self.height() - 1) // 2
+            y = self.height() - 1 if self._line_at_end else (self.height() - 1) // 2
             painter.fillRect(0, y, self.width(), 1, color)
 
 
 class LineSplitter(QSplitter):
     """手柄换成自绘 1px 线的 QSplitter。"""
 
+    def __init__(self, orientation: Qt.Orientation, parent: QWidget | None = None) -> None:
+        super().__init__(orientation, parent)
+        #: 线要贴到抓取区末端的手柄索引（见 LineSplitterHandle.line_at_end）
+        self._end_line_handles: set[int] = set()
+
     def createHandle(self) -> QSplitterHandle:  # noqa: N802 - Qt 命名
-        return LineSplitterHandle(self.orientation(), self)
+        handle = LineSplitterHandle(self.orientation(), self)
+        # 已登记的「线贴末端」索引要跟着重建出来的手柄走（Qt 在增删 widget 时
+        # 会重建手柄对象，登记表放在 splitter 上才不会丢）
+        registered = getattr(self, "_end_line_handles", set())
+        if registered and self.count() - 1 in registered:
+            handle.set_line_at_end(True)
+        return handle
+
+    def set_handle_line_at_end(self, index: int) -> None:
+        """让第 index 个手柄的线贴到末端（紧邻右侧/下侧控件的悬停底色）。
+
+        索引与 ``QSplitter.handle(index)`` 一致：0 号是第一个 widget 之前的
+        手柄，AI 面板左侧那条是「中间页 | AI 容器」之间的手柄。
+        """
+        self._end_line_handles.add(index)
+        handle = self.handle(index)
+        if isinstance(handle, LineSplitterHandle):
+            handle.set_line_at_end(True)
 
 
 class DragToggleBar(QPushButton):
