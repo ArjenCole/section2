@@ -28,6 +28,13 @@ from app.resources.qss.theme import ThemeManager
 #: 展开/收起竖条宽度（与 Quotor DragToggleBar 一致）
 TOGGLE_BAR_WIDTH = 14
 
+#: 箭头尺寸：Quotor 用 10px 的 chevron svg（24 视图框里的折线是 6×12），
+#: 换算到 10px 后折线只有 2.5×5、笔画 2×10/24 ≈ 0.83px。原先自绘成
+#: 4×8 + 1.4px 笔画，箭头比 Quotor 粗壮一倍，14px 竖条里显得笨重。
+_CHEVRON_HALF_W = 1.25  # 6 / 24 * 10 / 2
+_CHEVRON_HALF_H = 2.5  # 12 / 24 * 10 / 2
+_CHEVRON_STROKE = 0.85  # 2 / 24 * 10
+
 #: 分割手柄的抓取区宽度（线仍只画 1px，居中）
 SPLITTER_HANDLE_WIDTH = 6
 
@@ -154,7 +161,7 @@ class DragToggleBar(QPushButton):
 
         pen = QPen(
             QColor(colors.text_primary if self._hovered else colors.text_secondary),
-            1.4,
+            _CHEVRON_STROKE,
         )
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -181,11 +188,11 @@ class DragToggleBar(QPushButton):
         return path
 
     def _chevron_path(self) -> QPainterPath:
-        """居中的 chevron 折线（› / ‹），尺寸对齐 Quotor 的 10px 图标。"""
+        """居中的 chevron 折线（› / ‹），几何与 Quotor 的 10px 图标完全一致。"""
         cx = self.width() / 2.0
         cy = self.height() / 2.0
-        half_w = 2.0
-        half_h = 4.0
+        half_w = _CHEVRON_HALF_W
+        half_h = _CHEVRON_HALF_H
         path = QPainterPath()
         if self._expanded:
             path.moveTo(cx - half_w, cy - half_h)

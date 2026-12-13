@@ -33,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -127,7 +127,11 @@ def _detail_html(caption: str, text: str) -> str:
 
 
 def _make_toggle(title: str, color: str | None = None) -> QToolButton:
-    """折叠标题：无背景、左对齐、箭头随展开翻转（两级折叠标题共用）。"""
+    """折叠标题：无背景、左对齐、箭头随展开翻转（两级折叠标题共用）。
+
+    尺寸/字号照 Quotor 的思考块标题（内边距 4px 8px、12px、不加粗）：
+    13px 半粗体的标题比正文还重，思考过程一展开就抢走对话内容的注意力。
+    """
     toggle = QToolButton()
     toggle.setText(title)
     toggle.setArrowType(Qt.ArrowType.RightArrow)
@@ -136,7 +140,7 @@ def _make_toggle(title: str, color: str | None = None) -> QToolButton:
     toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     toggle.setStyleSheet(
         "QToolButton { border: none; background: transparent; text-align: left;"
-        f" color: {color or _c().text_secondary}; font-weight: 600; padding: 2px; }}\n"
+        f" padding: 4px 8px; font-size: 12px; color: {color or _c().text_secondary}; }}\n"
         "QToolButton:hover { background: transparent; }"
     )
     return toggle
@@ -249,8 +253,9 @@ class _ToolNode(QWidget):
 
         self._content = _make_content_frame()
         self._content_layout = QVBoxLayout(self._content)
-        self._content_layout.setContentsMargins(8, 0, 0, 0)
-        self._content_layout.setSpacing(2)
+        # 与第一层思考正文同样的缩进/行距（Quotor 同款）
+        self._content_layout.setContentsMargins(12, 4, 4, 4)
+        self._content_layout.setSpacing(6)
         self._content.setVisible(False)
         layout.addWidget(self._content)
 
@@ -307,8 +312,9 @@ class _ThinkingBlock(QWidget):
 
         self._content = _make_content_frame()
         self._content_layout = QVBoxLayout(self._content)
-        self._content_layout.setContentsMargins(8, 0, 0, 0)
-        self._content_layout.setSpacing(2)
+        # Quotor 同款：正文相对左侧竖线再缩进 12px，上下各留 4px、行间 6px
+        self._content_layout.setContentsMargins(12, 4, 4, 4)
+        self._content_layout.setSpacing(6)
         self._content.setVisible(False)
         layout.addWidget(self._content)
 
@@ -364,7 +370,11 @@ class _ThinkingBlock(QWidget):
             self._stream_label = QLabel()
             self._stream_label.setWordWrap(True)
             self._stream_label.setTextFormat(Qt.TextFormat.PlainText)
-            self._stream_label.setStyleSheet(f"color: {_c().text_primary};")
+            # 流式正文用 12px（Quotor 同款）：它只是"正在生成"的草稿，
+            # 字号与正文气泡拉开一档，完成后正文才落到气泡里
+            self._stream_label.setStyleSheet(
+                f"color: {_c().text_primary}; font-size: 12px; margin: 2px 0;"
+            )
             self._content_layout.addWidget(self._stream_label)
         self._stream_label.setText(text)
 
@@ -646,7 +656,8 @@ class AiPanel(QWidget):
         layout.setSpacing(8)
 
         header = QHBoxLayout()
-        header.setSpacing(2)
+        # 间距用布局默认值（Quotor 未设 spacing）：固定 2px 会把「清空」按钮
+        # 往右推 6px，和齿轮贴得过近，右上角三个控件看起来不成组
         title = QLabel("AI 助手")
         title.setProperty("role", "title")
         header.addWidget(title)
@@ -656,8 +667,10 @@ class AiPanel(QWidget):
         header.addWidget(self._btn_clear)
         self._btn_settings = QPushButton()
         self._btn_settings.setIcon(
-            load_icon("settings", color=_c().text_primary, size=16)
+            load_icon("settings", color=_c().text_secondary, size=16)
         )
+        self._btn_settings.setIconSize(QSize(16, 16))
+        self._btn_settings.setToolTip("AI 模型设置")
         self._btn_settings.setFixedSize(32, 32)
         self._btn_settings.clicked.connect(self._open_settings)
         header.addWidget(self._btn_settings)
@@ -694,6 +707,7 @@ class AiPanel(QWidget):
         self._send_btn = QPushButton()
         self._send_btn.setObjectName("aiSendBtn")
         self._send_btn.setIcon(self._make_send_arrow_icon())
+        self._send_btn.setIconSize(QSize(16, 16))
         self._send_btn.setFixedSize(30, 30)
         self._send_btn.setParent(self._input)
         self._send_btn.raise_()
@@ -820,7 +834,11 @@ class AiPanel(QWidget):
 
     def _apply_input_margins(self, top: int) -> None:
         """正文区留白：正文从输入框最左侧开始、右侧用到最右（左右都为 0），
-        底部整条留给 📎 / 模型选择 / 发送按钮，顶部给附件片让位。"""
+        底部整条留给 📎 / 模型选择 / 发送按钮，顶部给附件片让位。
+
+        注意：Quotor 这里右侧留 40px 给发送按钮，本项目刻意不留——按钮都在
+        底部按钮条里，正文占满整行宽度更省行数（tests/test_ai_panel_attachments
+        有对应断言）。"""
         self._input.setViewportMargins(0, top, 0, 38)
 
     def _apply_input_height(self) -> None:
@@ -837,7 +855,12 @@ class AiPanel(QWidget):
 
     @staticmethod
     def _make_send_arrow_icon():
-        """发送箭头：白色圆头上箭头（Quotor _make_send_arrow_icon 同款）。"""
+        """发送箭头：白色圆头上箭头（Quotor _make_send_arrow_icon 同款）。
+
+        画布 32px、按 16px 图标渲染；折线与箭杆的端点逐点照 Quotor
+        （8,20)-(16,11)-(24,20)、杆 (16,12)-(16,24)），缩小到 16px 后
+        箭头正好落在 8px 见方的中心，比原来自绘的窄箭头更饱满。
+        """
         size = 32
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
@@ -847,9 +870,9 @@ class AiPanel(QWidget):
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
-        painter.drawLine(9, 19, 16, 11)
-        painter.drawLine(16, 11, 23, 19)
-        painter.drawLine(16, 12, 16, 23)
+        painter.drawLine(8, 20, 16, 11)
+        painter.drawLine(16, 11, 24, 20)
+        painter.drawLine(16, 12, 16, 24)
         painter.end()
         from PySide6.QtGui import QIcon
 
@@ -860,7 +883,9 @@ class AiPanel(QWidget):
         self._on_theme_changed()
 
     def _on_theme_changed(self) -> None:
-        self._btn_settings.setIcon(load_icon("settings", color=_c().text_primary, size=16))
+        self._btn_settings.setIcon(
+            load_icon("settings", color=_c().text_secondary, size=16)
+        )
         self._refresh_attach_icon()
         self._apply_input_height()  # 主题字体可能变，行高按新字体重算
         self._source_btn.update()  # 箭头颜色随主题重绘

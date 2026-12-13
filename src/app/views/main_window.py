@@ -20,6 +20,7 @@ from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QFrame,
     QGraphicsOpacityEffect,
@@ -91,7 +92,10 @@ from app.views.dialogs.new_project_wizard import (
 from app.views.dialogs.project_info_dialog import ProjectInfoDialog
 
 _TREE_WIDTH = 250  # 左侧面板默认宽度（取自运行实例实测）
-_AI_WIDTH = 360
+#: 右侧 AI 面板内容宽度：Quotor 的 _ai_saved_width = 346（加 14px 展开/收起
+#: 竖条正好 360）。面板宽度决定来源按钮可用宽度与换行，跟着 Quotor 走
+#: 两边的输入区留白和按钮位置才对得上。
+_AI_WIDTH = 346
 
 
 class _WindowButton(QToolButton):
@@ -1710,35 +1714,16 @@ class MainWindow(QMainWindow):
         )
 
     def _confirm_ai_write(self, preview: dict) -> bool:
-        """全局写操作确认卡（内置 AI 与外部 MCP 共用，界面线程执行）。"""
-        action = str(preview.get("action") or "执行操作")
-        target = str(preview.get("target") or "")
-        summary = str(preview.get("summary") or "")
-        details = "\n".join(str(item) for item in (preview.get("details") or []))
-        lines = [f"AI 请求：{action}"]
-        if target:
-            lines.append(f"工具：{target}")
-        if summary:
-            lines.append(summary)
-        if details:
-            lines.append("")
-            lines.append(details)
-        lines.append("")
-        lines.append("允许执行吗？")
-        approved = (
-            FramelessMessageBox.question(
-                self,
-                "AI 写操作确认",
-                "\n".join(lines),
-                FramelessMessageBox.StandardButton.Yes | FramelessMessageBox.StandardButton.No,
-                FramelessMessageBox.StandardButton.No,
-                button_texts={
-                    FramelessMessageBox.StandardButton.Yes: "允许执行",
-                    FramelessMessageBox.StandardButton.No: "拒绝",
-                },
-            )
-            == FramelessMessageBox.StandardButton.Yes
-        )
+        """全局写操作确认卡（内置 AI 与外部 MCP 共用，界面线程执行）。
+
+        用 Quotor 同款的结构化确认窗（宽 480 的卡片：操作 / 目标 / 摘要 /
+        变更详情 / 撤销提示），而不是一行行拼进消息框——消息框宽度随文字
+        伸缩，长参数会把窗体撑得又宽又扁，和 Quotor 的确认卡完全不同。
+        """
+        from app.views.dialogs.ai_confirm_dialog import AiConfirmDialog
+
+        dialog = AiConfirmDialog(preview, self)
+        approved = dialog.exec() == QDialog.DialogCode.Accepted
         if approved:
             bus().status_message.emit("AI 正在执行写操作…", 3000)
         return approved

@@ -195,7 +195,8 @@ QLabel[role="title"] { font-size: 13px; font-weight: 600; color: $text_secondary
 QLabel[role="hint"] { color: $text_secondary; }
 QLabel[role="error"] { color: $danger; }
 QLabel[role="mono"] { font-family: $font_family_mono; }
-QLabel[role="placeholder"] { color: $text_disabled; font-size: 14px; }
+/* 占位提示与普通文字同号：Quotor 没有 14px 的例外，全局只有 13px 一档正文 */
+QLabel[role="placeholder"] { color: $text_disabled; }
 QLabel[role="badge"] {
     background-color: $primary_soft;
     color: $primary;
@@ -248,16 +249,20 @@ QToolButton#WindowBtn[kind="close"]:hover { background-color: $danger; }
 QMenuBar::item { padding: 5px 10px; background: transparent; border-radius: 6px; }
 QMenuBar::item:selected { background-color: $bg_hover; }
 QMenuBar::item:pressed { background-color: $bg_pressed; }
+/* 菜单（浮层卡片化，尺寸与 Quotor 一致：外边距 6px、条目左右 12/24px、
+   条目圆角 4px）。AI 面板的模型来源下拉直接用这套规则，条目内边距再大就会
+   比 Quotor 的菜单又宽又挤 */
 QMenu {
     background-color: $bg_card;
     border: 1px solid $border;
     border-radius: 8px;
-    padding: 4px;
+    padding: 6px;
 }
-QMenu::item { padding: 6px 28px 6px 16px; border-radius: 6px; }
+QMenu::item { padding: 6px 24px 6px 12px; border-radius: 4px; color: $text_primary; }
 QMenu::item:selected { background-color: $item_hover; }
 QMenu::item:disabled { color: $text_disabled; }
 QMenu::separator { height: 1px; background-color: $border; margin: 4px 8px; }
+QMenu::icon { padding-left: 8px; }
 
 /* ===================== 工具栏 ===================== */
 QToolBar {
@@ -398,13 +403,15 @@ QComboBox QAbstractItemView::item:selected {
    顺序/默认按钮/对齐/宽度仍由 widgets/platform_buttons.py 统一安排。
    只有自绘功能性控件（+/- 小方块、分段控件、AI 发送等）保留 QSS。 */
 /* 固定尺寸的小方块按钮（+、↑、↓ 等）：不套通用按钮规则后自带完整盒子，
-   默认内边距会把单字符裁掉 */
+   默认内边距会把单字符裁掉。字号按 Quotor 的图标尺寸取 16px（Quotor 这些
+   按钮画的是 16px 的 svg 图标）：18px 是纯文字号，比周围 13px 正文重一圈，
+   也是全项目唯一比 Quotor 明显偏大的控件文字 */
 QPushButton[role="icon-btn"] {
     background-color: $bg_card;
     border: 1px solid $border_strong;
     border-radius: 6px;
     padding: 2px;
-    font-size: 18px;
+    font-size: 16px;
     color: $text_primary;
     outline: none;
 }
@@ -434,11 +441,13 @@ QToolButton[role="table-action"]:disabled { color: $text_disabled; }
 
 /* ===================== 勾选 ===================== */
 QCheckBox, QRadioButton { background: transparent; spacing: 6px; }
-QCheckBox::indicator, QRadioButton::indicator { width: 15px; height: 15px; }
+/* 指示器 14px / 圆角 3px（Quotor 同款）：15px 比 13px 正文高出一截，
+   表单里一列勾选框看起来比标签还重 */
+QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; }
 QCheckBox::indicator {
     background-color: $bg_input;
     border: 1px solid $border_strong;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 QCheckBox::indicator:checked {
     background-color: $primary;
@@ -446,7 +455,7 @@ QCheckBox::indicator:checked {
     image: url($check_mark);
 }
 QCheckBox::indicator:disabled { background-color: $bg_hover; border-color: $border; }
-QRadioButton::indicator { border: 1px solid $border_strong; border-radius: 8px; background-color: $bg_input; }
+QRadioButton::indicator { border: 1px solid $border_strong; border-radius: 7px; background-color: $bg_input; }
 QRadioButton::indicator:checked { background-color: $primary; border-color: $primary; }
 
 /* ===================== 分组框 ===================== */
@@ -604,23 +613,30 @@ QListView {
     padding: 4px;
     outline: none;
 }
-QListView::item { padding: 5px 6px; border-radius: 4px; }
+/* 条目不留纵向内边距：Qt 的条目委托本身已经给了 12px 行间余量，再加 5px
+   上下内边距，一行会从 31px 涨到 41px（Quotor 的列表行是 31px）——AI 模型
+   设置里的 provider 列表因此比 Quotor 高出一大截 */
+QListView::item { padding: 0px 6px; border-radius: 4px; }
 QListView::item:hover { background-color: $item_hover; }
 QListView::item:selected { background-color: $table_selected_bg; color: $text_primary; }
 
 /* ===================== 滚动条 ===================== */
-QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+/* 8px 轨道 + 4px 圆角滑块（Quotor 同款）：10px 轨道在 13px 正文旁边显得粗，
+   滚动条一多整页看起来就"胖" */
+QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: none; }
 QScrollBar::handle:vertical {
     background-color: $scrollbar_handle;
     border-radius: 4px;
-    min-height: 28px;
+    min-height: 30px;
+    margin: 2px;
 }
 QScrollBar::handle:vertical:hover { background-color: $scrollbar_handle_hover; }
-QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; border: none; }
 QScrollBar::handle:horizontal {
     background-color: $scrollbar_handle;
     border-radius: 4px;
-    min-width: 28px;
+    min-width: 30px;
+    margin: 2px;
 }
 QScrollBar::handle:horizontal:hover { background-color: $scrollbar_handle_hover; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; background: none; border: none; }
@@ -664,7 +680,7 @@ QWizard {
     border-bottom-left-radius: 8px;
     border-bottom-right-radius: 8px;
 }
-QLabel[role="dialog-title"] { font-size: 14px; font-weight: 600; color: $text_primary; }
+QLabel[role="dialog-title"] { font-size: 13px; font-weight: 600; color: $text_primary; }
 
 /* ===================== AI 面板 ===================== */
 /* AI 面板输入框: 圆角矩形布满宽度, 作为发送按钮的 overlay 容器 */
@@ -709,11 +725,11 @@ QPushButton#aiSourceBtn:disabled { background: transparent; color: $text_disable
 
 /* ===================== 表格/列表里的勾选指示器 ===================== */
 QTableView::indicator, QTableWidget::indicator, QTreeView::indicator, QListView::indicator {
-    width: 15px;
-    height: 15px;
+    width: 14px;
+    height: 14px;
     background-color: $bg_input;
     border: 1px solid $border_strong;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 QTableView::indicator:checked, QTableWidget::indicator:checked,
 QTreeView::indicator:checked, QListView::indicator:checked {
