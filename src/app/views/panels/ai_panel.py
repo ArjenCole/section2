@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import threading
 import time
 from pathlib import Path
@@ -156,6 +157,33 @@ def _make_content_frame() -> QFrame:
     return frame
 
 
+#: 表格分隔行：只由竖线、横线、冒号、空白组成且至少含一个「-」（如 |---|:---:|---|）
+_TABLE_DELIMITER_RE = re.compile(r"^[ \t|:-]*-[ \t|:-]*$")
+
+
+def _ensure_table_separation(text: str) -> str:
+    """表头紧跟在段落文字后面时，在表头前补一个空行。
+
+    CommonMark / GFM（Qt 的 setMarkdown 走 md4c，规则相同）里表格必须另起
+    一个块：表头若紧贴上一段文字，会被当成那一段的续行，整张表退化成一行
+    竖线文字——模型常写「各标段完成情况\\n| 标段 | 完成情况 |」，面板里就只剩
+    一串 `|`。这里只做最小修补：命中「上一行非空且不含竖线 + 表头 + 分隔行」
+    这种紧贴写法时补一个空行；本来就合法的排版（已有空行、表格在开头、表格
+    接表格）一律原样返回。
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    for line in lines:
+        # 分隔行必须带竖线：光秃秃的「---」是分隔线 / setext 标题下划线
+        is_delimiter = bool(_TABLE_DELIMITER_RE.match(line)) and "|" in line
+        if is_delimiter and len(out) >= 2:
+            header, before = out[-1], out[-2]
+            if header.strip() and "|" in header and before.strip() and "|" not in before:
+                out.insert(len(out) - 1, "")
+        out.append(line)
+    return "\n".join(out)
+
+
 class _MarkdownView(QTextBrowser):
     """高度随文档内容自动撑开的 Markdown 视图（Quotor 同款技巧）。"""
 
@@ -223,7 +251,9 @@ class _MessageBubble(QWidget):
     def set_text(self, text: str) -> None:
         self._raw_text = text
         if self._role == "ai":
-            self._content_view.setMarkdown(text)
+            # 模型偶尔把表格紧贴在说明文字下一行，Qt 会整段当普通段落渲染，
+            # 见 _ensure_table_separation
+            self._content_view.setMarkdown(_ensure_table_separation(text))
         else:
             self._content_view.setHtml(
                 '<pre style="margin:0;font-family:inherit;white-space:pre-wrap;">'
