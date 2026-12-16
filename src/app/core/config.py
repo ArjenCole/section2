@@ -30,7 +30,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # M7 使用；providers 为 [[ai.providers]] 数组表，key 存 keyring 不在此处
     "ai": {
         "active_provider": "",
-        "require_confirmation": True,
+        # false = 内置 AI 助手执行写操作默认不弹人工确认窗；
+        # 用户在 AI 模型设置里勾选后即改即存（每次确认判定实时读配置）
+        "require_confirmation": False,
         "providers": [],
     },
     # MCP 服务（GUI 内嵌，仅本机回环；见 docs/mcp.md）
@@ -226,8 +228,8 @@ class _Proxy:
 
     @property
     def ai_require_confirmation(self) -> bool:
-        """AI 写操作是否需要人工确认（AI 设置里即改即存）。"""
-        return bool(self.ai.get("require_confirmation", True))
+        """AI 写操作是否需要人工确认（AI 设置里即改即存；默认不勾选）。"""
+        return bool(self.ai.get("require_confirmation", False))
 
     def ai_provider(self, name: str) -> dict[str, Any] | None:
         for provider in self.ai_providers:

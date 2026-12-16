@@ -209,7 +209,7 @@ Section 2.0 是市政管道工程量计算软件（PySide6 单窗体桌面应用
 
 | 通道 | 调用方 | 配置开关 | 行为 |
 |---|---|---|---|
-| `builtin` | 内置 AI 面板 | `[ai] require_confirmation`（现有） | 默认 true：写工具弹结构化确认卡 |
+| `builtin` | 内置 AI 面板 | `[ai] require_confirmation`（现有） | 默认 false：写工具不弹确认卡；用户在 AI 模型设置里勾选后恢复弹卡 |
 | `mcp` | 外部 MCP 客户端 | `[mcp] require_confirmation`（新增） | 默认 true：同一确认卡在 GUI 弹出（用户就在机器旁）；false = 跳过弹窗直接执行（信任客户端自身的批准 UI） |
 
 - 确认卡 `preview` 结构：`{action, target, summary, details[]}`
