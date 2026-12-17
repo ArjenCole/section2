@@ -700,6 +700,12 @@ class MainWindow(QMainWindow):
         self._ai_saved_width = _AI_WIDTH
         expanded = get_config().ai_panel_expanded
         self._apply_ai_visible(expanded, initial=True)
+        # 未打开项目时：项目结构 / 构件库（左栏）与主面板都不显示，中间只留
+        # 空白工作区与 AI 竖条；打开项目后按打开前的栏宽恢复（见
+        # _set_project_ui_visible）。
+        self._project_ui_visible = True
+        self._saved_splitter_sizes: list[int] | None = None
+        self._set_project_ui_visible(False)
 
     def _insert_template(self, template) -> None:
         """构件库双击：当前树选中的必须是单位工程（原版守卫逻辑）。"""
@@ -748,6 +754,39 @@ class MainWindow(QMainWindow):
         if toast is not None:
             # AI 面板折叠/展开会改变浮层的避让目标，重新贴位
             toast.refresh_position()
+
+    def _set_project_ui_visible(self, visible: bool) -> None:
+        """按是否打开项目显示 / 隐藏项目结构、构件库与主面板。
+
+        未打开项目（启动后 / 关闭项目后）时左栏与主面板都不显示；中间的
+        工作区容器保留（空白），AI 助手竖条仍可展开。重新打开项目后恢复
+        隐藏前的栏宽；期间窗口宽度或 AI 面板宽度变过时，由中间栏吸收差值。
+        """
+        if visible == self._project_ui_visible:
+            return
+        self._project_ui_visible = visible
+        if visible:
+            self._tree_panel.show()
+            self._main_tabs.show()
+            saved = self._saved_splitter_sizes
+            self._saved_splitter_sizes = None
+            current = self._splitter.sizes()
+            total = sum(current)
+            if total > 0:
+                # 启动后首次打开：还没有「隐藏前的栏宽」，用默认左栏宽。
+                tree_width = saved[0] if saved and saved[0] > 0 else _TREE_WIDTH
+                ai_width = current[2] if len(current) > 2 else 0
+                self._splitter.setSizes(
+                    [tree_width, max(0, total - tree_width - ai_width), ai_width]
+                )
+        else:
+            # 窗口还没显示过（启动时）时 splitter 尚未完成布局，尺寸不可用；
+            # 不保存，等打开项目时按默认栏宽处理。
+            self._saved_splitter_sizes = (
+                list(self._splitter.sizes()) if self.isVisible() else None
+            )
+            self._tree_panel.hide()
+            self._main_tabs.hide()
 
     # ------------------------------------------------------------------ 动作
     #: 动作 → Lucide 图标名（工具栏与菜单共用；svg 随主题重着色，Quotor 同款机制）
@@ -1061,6 +1100,7 @@ class MainWindow(QMainWindow):
     def _on_project_opened(self, path: str) -> None:
         from app.core.models import base as _orm
 
+        self._set_project_ui_visible(True)
         agent_context.update_context(
             unit_id=None,
             unit_name="",
@@ -1102,6 +1142,7 @@ class MainWindow(QMainWindow):
         self._summary_panel.set_node(None)
         self._quantity_detail.set_node(None)
         self._show_main_tabs(0)
+        self._set_project_ui_visible(False)
 
     def _on_node_selected(self, node: TreeNode | None) -> None:
         is_unit = node is not None and node.kind == KIND_UNIT
