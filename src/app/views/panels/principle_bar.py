@@ -180,7 +180,7 @@ class PrincipleBar(QWidget):
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         label.setStyleSheet(
             f"background-color: {color}; color: #FFFFFF;"
-            "font-size: 13px; border-radius: 3px;"
+            "font-family: 'Microsoft YaHei'; font-size: 13pt; border-radius: 3px;"
         )
         label.double_clicked.connect(self._open_editor)
         label.right_clicked.connect(self._show_context_menu)
