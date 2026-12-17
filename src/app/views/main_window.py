@@ -752,7 +752,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ 动作
     #: 动作 → Lucide 图标名（工具栏与菜单共用；svg 随主题重着色，Quotor 同款机制）
     _ACTION_ICONS = {
-        "act_new": "file-plus",
+        # 新建项目：文件夹 + 加号（与 brackets2 新画的新建项目 LOGO 同款）
+        "act_new": "folder-plus",
         "act_open": "folder-open",
         "act_save": "save",
         "act_export_excel": "export-excel",
