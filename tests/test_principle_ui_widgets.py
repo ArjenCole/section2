@@ -1,7 +1,7 @@
 """原则 UI 控件回归测试（offscreen QApplication）。
 
 覆盖：原则横条标签与单选切换、FormPE 复刻对话框的做法 Insert/Delete 规则、
-坞塝回填双向映射、主表格 11 列结构与构件库插入（插到当前选中行的下一行）、
+回填四层材质独立填写、主表格 11 列结构与构件库插入（插到当前选中行的下一行）、
 类型列只读与简称显示。
 """
 
@@ -131,59 +131,78 @@ def project_io_precipitation_id():
     return project_io.precipitations()[0].id
 
 
-def test_precipitation_dialog_dock_mapping_roundtrip(qapp, project):
-    """挖填类型面板（v10 起并入挖填降水原则）：坞塝回填双向映射往返一致。"""
+def test_precipitation_dialog_independent_materials_roundtrip(qapp, project):
+    """挖填类型面板：下 / 上坞塝、管顶回填、回填土四种材质各自独立落库。"""
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
     dialog = PrecipitationEditDialog(project_io_precipitation_id())
-    dialog._dock_material.setText("中粗砂")
+    assert dialog._dock_l.text() == "中粗砂"
+    assert dialog._dock_h.text() == "中粗砂"
+    assert dialog._cover50.text() == "中粗砂"
+    assert dialog._cover_h.text() == "50"
+    dialog._dock_l.setText("中粗砂")
+    dialog._dock_h.setText("碎石")
+    dialog._cover50.setText("砂砾")
+    dialog._cover_h.setText("30")
     dialog._cover.setText("素土")
-    dialog._dock_mode.setCurrentText("至管中心标高")
     dialog._confirm()
     precipitation = dialog._precipitation()
-    assert (precipitation.dock_h, precipitation.cover50, precipitation.cover) == (
-        "素土", "素土", "素土",
+    assert (
+        precipitation.dock_l,
+        precipitation.dock_h,
+        precipitation.cover50,
+        precipitation.cover,
+        precipitation.cover_h,
+    ) == (
+        "中粗砂", "碎石", "砂砾", "素土", 30.0,
     )
     reopened = PrecipitationEditDialog(precipitation.id)
-    assert reopened._dock_mode.currentText() == "至管中心标高"
+    assert reopened._dock_l.text() == "中粗砂"
+    assert reopened._dock_h.text() == "碎石"
+    assert reopened._cover50.text() == "砂砾"
+    assert reopened._cover_h.text() == "30"
     reopened.close()
 
 
 def test_precipitation_dialog_cover_h_roundtrip(qapp, project, monkeypatch):
-    """「至管顶」自定义管顶以上高度：确认落库、重开还原；0cm 时材质随覆土。"""
+    """管顶回填高度常驻可编辑：默认 50、可改 30、可改 0，不能为负。"""
     from app.views.dialogs.principle_dialogs import PrecipitationEditDialog
 
     dialog = PrecipitationEditDialog(project_io_precipitation_id())
-    dialog._dock_material.setText("中粗砂")
-    dialog._cover.setText("素土")
-    dialog._dock_mode.setCurrentText("至管顶")
+    assert dialog._cover_h.text() == "50"
+    assert not dialog._cover_h.isHidden() and dialog._cover_h_unit.text() == "cm"
     dialog._cover_h.setText("30")
     dialog._confirm()
     precipitation = dialog._precipitation()
     assert precipitation.cover_h == 30.0
-    assert (precipitation.dock_h, precipitation.cover50) == ("中粗砂", "中粗砂")
+    assert precipitation.cover50 == "中粗砂"
 
     reopened = PrecipitationEditDialog(precipitation.id)
-    assert reopened._dock_mode.currentText() == "至管顶"
     assert reopened._cover_h.text() == "30"
-    assert not reopened._cover_h.isHidden()  # 至管顶才显示 cm 输入框
-    # 改成 0cm：正好回填至管顶标高，管顶以上层材质并入覆土（不再单列坞塝材质）
+    assert not reopened._cover_h.isHidden()
+    # 改成 0cm：没有管顶回填层，但管顶回填材质字段保留用户填的值
     reopened._cover_h.setText("0")
     reopened._confirm()
     precipitation = reopened._precipitation()
     assert precipitation.cover_h == 0.0
-    assert (precipitation.dock_h, precipitation.cover50, precipitation.cover) == (
-        "中粗砂", "素土", "素土",
-    )
+    assert precipitation.cover50 == "中粗砂"
 
-    # 非数字（绕过输入校验）：提示并留在窗体，不落库
+    # 负数：提示并留在窗体，不落库
     warnings: list[str] = []
     monkeypatch.setattr(
         "app.views.dialogs.principle_dialogs.FramelessMessageBox.warning",
         lambda *args, **_kwargs: warnings.append(args[2] if len(args) > 2 else ""),
     )
+    dialog_neg = PrecipitationEditDialog(precipitation.id)
+    dialog_neg._cover_h.setText("-1")
+    dialog_neg._confirm()
+    assert warnings and "负" in warnings[-1]
+    assert dialog_neg._precipitation().cover_h == 0.0
+    dialog_neg.close()
+
+    # 非数字（绕过输入校验）：提示并留在窗体，不落库
+    warnings.clear()
     dialog2 = PrecipitationEditDialog(precipitation.id)
-    dialog2._dock_mode.setCurrentText("至管顶")
     dialog2._cover_h.setText("abc")
     dialog2._confirm()
     assert warnings and "数字" in warnings[-1]

@@ -23,7 +23,6 @@ from app.core.models.models import (
     PcpPrecipitation,
     PcpWidth,
     category_name,
-    dock_mode_of,
 )
 from app.core.models.models import PRECIPITATION_COLUMNS, PRECIPITATION_LABELS
 from app.core.models.models import unit_of
@@ -371,8 +370,8 @@ def precipitation_dict(precipitation: PcpPrecipitation) -> dict:
                 "component": component_dict(measure_component(measure)),
             }
         )
-    # v10 起挖填类型（开挖土质 / 回填材质）并入挖填降水原则；
-    # v11 起「坞塝回填」由四个材质字段 + 管顶以上高度（cover_h）共同表达
+    # v10 起挖填类型（开挖土质 / 回填材质）并入挖填降水原则；回填四层材质
+    # （下坞塝 / 上坞塝 / 管顶回填 / 回填土）各自独立，管顶回填高度为 cover_h
     return {
         "name": precipitation.name,
         "excvt": precipitation.excvt,
@@ -381,7 +380,6 @@ def precipitation_dict(precipitation: PcpPrecipitation) -> dict:
         "cover50": precipitation.cover50,
         "cover": precipitation.cover,
         "cover_h": float(precipitation.cover_h or 0.0),
-        "dock_mode": dock_mode_of(precipitation),
         "wells": wells,
         "measures": measures,
     }

@@ -1393,7 +1393,7 @@ _EXCAVATION_XML_KEYS = (
     ("cover50", "Cover50", "中粗砂"),
     ("cover", "Cover", "素土"),
 )
-#: 管顶以上回填高度（cm，v11 新增）：单独一个数字标签，缺省按材质反推
+#: 管顶回填高度（cm，v11 新增）：单独一个数字标签，旧文件缺省按旧材质组合反推
 _COVER_H_XML_TAG = "CoverH"
 
 

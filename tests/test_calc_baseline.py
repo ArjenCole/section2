@@ -87,52 +87,60 @@ def test_closed_form_trapezoid(project) -> None:
 
 
 def test_dock_cover_height_customizes_pipe_top_layer(project) -> None:
-    """坞塝回填「至管顶」按用户填写的 cm 回填：管顶以上层厚随 cover_h 变化。
+    """管顶回填高度按用户填写的 cm 生效：管顶以上层厚随 cover_h 变化。
 
-    旧版把这一层写死 0.5m（「至管顶50cm」）；现在 0cm 即旧版「至管顶标高」，
-    N cm 即回填到管顶以上 N cm，覆土随之让位，总回填量守恒。
+    默认 50cm；0cm 即没有管顶回填层。相邻同材质回填层（默认下 / 上坞塝与
+    管顶回填都是中粗砂）合并成一条大梯形；覆土随之让位，总回填量守恒。
     """
     unit = project
     element = {item.name: item for item in _elements(unit)}["混凝土管"]
     assert project_io.precipitations()[0].cover_h == 50.0
 
-    def layers() -> tuple[float, dict]:
+    def layers() -> tuple[object, object, float]:
         dq = _results(unit)[element.id]
-        terms: dict = {}
-        for key in ("回填|中粗砂|m3", "回填|素土|m3"):
-            quantity = dq.get(key)
-            for term in (quantity.terms if quantity else []):
-                terms[term.note] = term
-        total = sum(
-            (dq.get(key).value if dq.get(key) else 0.0)
-            for key in ("回填|中粗砂|m3", "回填|素土|m3")
-        )
-        return total, terms
+        sand = dq.get("回填|中粗砂|m3")
+        soil = dq.get("回填|素土|m3")
+        return sand, soil, (sand.value if sand else 0.0) + (soil.value if soil else 0.0)
 
-    total, terms = layers()
-    top = terms["管顶以上"]
-    assert top.geometry[1] - top.geometry[0] == pytest.approx(0.5)
+    def positive(quantity):
+        return [term for term in quantity.terms if term.value > 0]
+
+    sand, soil, total = layers()
+    merged = positive(sand)
+    assert len(merged) == 1, [term.note for term in merged]
+    assert "坞膀下半" in merged[0].note and "管顶以上" in merged[0].note
+    # 大梯形自垫层顶（C1+C2）到管顶以上 50cm
+    assert merged[0].geometry[0] == pytest.approx((130 + 182) / 1000.0)
+    assert merged[0].geometry[1] == pytest.approx((130 + 730) / 1000.0 + 0.5)
+    # 同材质层的管位扣减也合成一条
+    deductions = [term for term in sand.terms if term.value < 0]
+    assert [term.note for term in deductions] == ["扣管位·弓形"]
 
     # 30cm：管顶以上层薄 0.2m，覆土底标高随之下降，总回填不变
     precipitation = project_io.precipitations()[0]
     precipitation.cover_h = 30.0
     project_io.commit()
     orm.session().expire_all()
-    custom_total, custom = layers()
-    assert custom["管顶以上"].geometry[1] - custom["管顶以上"].geometry[0] == pytest.approx(0.3)
-    assert custom["覆土"].geometry[0] == pytest.approx(top.geometry[1] - 0.2)
+    custom_sand, custom_soil, custom_total = layers()
+    custom_top = positive(custom_sand)[0]
+    assert custom_top.geometry[1] == pytest.approx((130 + 730) / 1000.0 + 0.3)
+    assert positive(custom_soil)[0].geometry[0] == pytest.approx(
+        merged[0].geometry[1] - 0.2
+    )
     assert custom_total == pytest.approx(total)
 
-    # 0cm（旧版「至管顶标高」）：没有管顶以上层，材质并入覆土
+    # 0cm：没有管顶回填层，同材质的下 / 上坞塝合并到管顶，覆土直接从管顶起
     precipitation = project_io.precipitations()[0]
     precipitation.cover_h = 0.0
-    precipitation.cover50 = precipitation.cover
     project_io.commit()
     orm.session().expire_all()
-    zero_total, zero = layers()
-    assert "管顶以上" not in zero
-    # 覆土直接从管顶开始（管顶以上层顶 = 管顶 = 该层原来的层底）
-    assert zero["覆土"].geometry[0] == pytest.approx(top.geometry[0])
+    zero_sand, zero_soil, zero_total = layers()
+    zero_top = positive(zero_sand)[0]
+    assert "管顶以上" not in zero_top.note
+    assert zero_top.geometry[1] == pytest.approx((130 + 730) / 1000.0)
+    assert positive(zero_soil)[0].geometry[0] == pytest.approx(
+        (130 + 730) / 1000.0
+    )
     assert zero_total == pytest.approx(total)
 
 
@@ -209,10 +217,11 @@ def test_presentation_area_tabs_and_u_v_h(project) -> None:
     terms = {term.symbol: term for term in view.terms}
     assert terms["S1"].expression == "(u1+v1)*h1/2"
     assert [part.symbol for part in terms["S1"].parts] == ["u1", "v1", "h1"]
-    # u=下底宽、v=上底宽、h=高：回填从垫层上方开始，底宽 B1、顶宽 B2、层高 H2
+    # u=下底宽、v=上底宽、h=高：相邻同材质层合并后，回填从垫层上方（B1）
+    # 一直到管顶以上 50cm（B4），总高 = 下坞塝 + 上坞塝 + 管顶以上层厚
     assert terms["S1"].parts[0].expression == "B1"
-    assert terms["S1"].parts[1].expression == "B2"
-    assert terms["S1"].parts[2].expression == "H2"
+    assert terms["S1"].parts[1].expression == "B4"
+    assert terms["S1"].parts[2].expression == "H2+iD/2+t+500"
 
     basic = {item.symbol for item in view.basic_definitions}
     assert {"t", "a", "C1", "C2", "iD", "oD", "b1", "B"} <= basic
@@ -223,13 +232,13 @@ def test_presentation_area_tabs_and_u_v_h(project) -> None:
 
     groups = {group.symbol: group for group in view.groups}
     s1_symbols = {item.symbol for item in groups["S1"].definitions}
-    assert {"u1", "v1", "h1", "B1", "B2", "H2"} <= s1_symbols
+    assert {"u1", "v1", "h1", "B1", "B4", "H2"} <= s1_symbols
     assert not (s1_symbols & basic)
     # u/v/h 只代入一个符号时，直接写该符号的计算式
     s1_defs = {item.symbol: item for item in groups["S1"].definitions}
     assert s1_defs["u1"].expression == "B+2*H1*1"
-    assert s1_defs["v1"].expression == "B1+2*H2*1"
-    assert s1_defs["h1"].expression == "H3-C2"
+    assert s1_defs["v1"].expression == "B1+2*H2*1+2*H3*1+2*b1*1"
+    assert s1_defs["h1"].expression == "H2+iD/2+t+500"
     # 垫层厚度不再提成 h_c：分层高度是 H1，代入式展开 C1+C2
     assert "h_c" not in {item.symbol for item in view.definitions}
     h1 = next(item for item in view.definitions if item.symbol == "H1")
@@ -343,7 +352,7 @@ def test_detail_dialog_hover_highlights_section(project, qapp) -> None:
     viewport = table.viewport()
     pos = QPoint(
         table.columnViewportPosition(0) + 10,
-        table.rowViewportPosition(1) + table.rowHeight(1) // 2,
+        table.rowViewportPosition(0) + table.rowHeight(0) // 2,
     )
     QTest.mouseMove(viewport, pos)
     qapp.processEvents()
@@ -359,7 +368,7 @@ def test_detail_dialog_hover_highlights_section(project, qapp) -> None:
     assert highlight is not None, "悬停分项行未产生断面高亮"
     # 高亮 = 该分项的梯形范围（自槽底深度区间 + 左右缘，m）
     # 多边形顶点序：(l0,h0) (r0,h0) (r1,h1) (l1,h1)
-    expected = backfill.terms[1].geometry
+    expected = backfill.terms[0].geometry
     assert len(highlight) == 4
     assert highlight[0] == pytest.approx((expected[2], expected[0]), abs=1e-9)
     assert highlight[3] == pytest.approx((expected[4], expected[1]), abs=1e-9)
@@ -466,17 +475,20 @@ def test_detail_dialog_construction_shows_no_extra_window(project, qapp) -> None
 
 
 def test_bow_and_half_circle_highlights_use_arc_polygons(project) -> None:
-    """弓形 / 半圆扣减的高亮几何是弧线多边形，不再退化成外包矩形。"""
+    """管位扣减的高亮几何是弧线多边形，不再退化成外包矩形。
+
+    默认同材质回填层的管位扣减已合并成一条「扣管位·弓形」；下 / 上坞塝
+    材质不同时仍是「坞膀扣弓形」+「上半回填扣半圆」两条。
+    """
     unit = project
     elements = {element.name: element for element in _elements(unit)}
     backfill = _results(unit)[elements["混凝土管"].id].get("回填|中粗砂|m3")
     terms = {term.note: term for term in backfill.terms}
-    for note in ("坞膀扣弓形", "上半回填扣半圆"):
-        geometry = terms[note].geometry
-        assert geometry, f"{note} 缺少高亮几何"
-        # 弧线多边形：元素是 (x, y) 点，而不是 6 元组矩形
-        assert isinstance(geometry[0], tuple), f"{note} 仍是外包矩形"
-        assert len(geometry) > 6
+    geometry = terms["扣管位·弓形"].geometry
+    assert geometry, "扣管位·弓形 缺少高亮几何"
+    # 弧线多边形：元素是 (x, y) 点，而不是 6 元组矩形
+    assert isinstance(geometry[0], tuple), "扣管位·弓形 仍是外包矩形"
+    assert len(geometry) > 6
 
 
 def test_inter_table_hover_highlights_layer_edges(project, qapp) -> None:

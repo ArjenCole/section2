@@ -153,79 +153,204 @@ class _Segment:
     z1: float = 0.0
 
 
+@dataclass
+class _FillSegment:
+    """回填的一个等坡分段（用于把相邻同材质层合并成一条梯形）。
+
+    ``key`` 是回填定额键（材质相同 = 键相同）；``next_bottom`` 为本段顶部的
+    层底宽（即下一段的底宽）。``breaks_before`` 表示本段之前发生过切级平台
+    加宽，不能与上一段并成一条直线。``slope_l`` / ``slope_r`` 对称断面时取
+    同一个放坡系数。
+    """
+
+    key: str
+    bottom: Dim
+    height: Dim
+    slope_l: Dim
+    slope_r: Dim
+    next_bottom: Dim
+    note: str = ""
+    breaks_before: bool = False
+    z0: float = 0.0
+
+
+def _fill_runs(segments: list[_FillSegment]) -> list[list[_FillSegment]]:
+    """把相邻同材质、同坡且上下相接的回填分段合并成组。
+
+    只有材质相同（定额键相同）的相邻层才合并；任一层的材质不同就另起一组。
+    切级平台加宽处（``breaks_before``）或左右坡度有变化时也断开——此时并集
+    不再是单一梯形。合并只减少算式项数，数值与逐层求和完全一致。
+    """
+    runs: list[list[_FillSegment]] = []
+    current: list[_FillSegment] = []
+    for segment in segments:
+        if current:
+            first = current[0]
+            last = current[-1]
+            if (
+                segment.key == first.key
+                and not segment.breaks_before
+                and abs(segment.slope_l.v - first.slope_l.v) <= 1e-12
+                and abs(segment.slope_r.v - first.slope_r.v) <= 1e-12
+                and abs(segment.z0 - (last.z0 + last.height.v)) <= 1e-9
+            ):
+                current.append(segment)
+                continue
+            runs.append(current)
+        current = [segment]
+    if current:
+        runs.append(current)
+    return runs
+
+
+def _fill_run_height(run: list[_FillSegment]) -> Dim:
+    """合并段的总高：各分段层厚逐项相加（保留各层厚的算式来源）。"""
+    total = run[0].height
+    for segment in run[1:]:
+        total = total + segment.height
+    return total
+
+
+def _emit_fill_symmetric(out: QDict, segments: list[_FillSegment]) -> None:
+    """对称断面：相邻同材质回填层合并成一条大梯形后写入 ``out``。"""
+    for run in _fill_runs(segments):
+        first, last = run[0], run[-1]
+        total = _fill_run_height(run)
+        area = trapezoid_expr(first.bottom, total, first.slope_l)
+        if area.area is not None and area.area.v is not None:
+            area.area = AreaParts(
+                area.area.kind, area.area.u, last.next_bottom, area.area.h
+            )
+        out.add(
+            first.key,
+            area.v,
+            area,
+            _segment_note([segment.note for segment in run]),
+            tags=(
+                first.bottom.tags
+                + total.tags
+                + first.slope_l.tags
+                + last.next_bottom.tags
+            ),
+            geometry=_trapezoid_geometry(
+                first.z0, total.v, first.bottom.v, first.slope_l.v * 2
+            ),
+        )
+
+
+def _emit_fill_sided(out: QDict, segments: list[_FillSegment]) -> None:
+    """左右分设断面：相邻同材质回填层合并成一条大梯形后写入 ``out``。"""
+    for run in _fill_runs(segments):
+        first, last = run[0], run[-1]
+        total = _fill_run_height(run)
+        area = trapezoid_lr_expr(
+            first.bottom, total, first.slope_l, first.slope_r
+        )
+        if area.area is not None and area.area.v is not None:
+            area.area = AreaParts(
+                area.area.kind, area.area.u, last.next_bottom, area.area.h
+            )
+        out.add(
+            first.key,
+            area.v,
+            area,
+            _segment_note([segment.note for segment in run]),
+            tags=(
+                first.bottom.tags
+                + total.tags
+                + first.slope_l.tags
+                + first.slope_r.tags
+                + last.next_bottom.tags
+            ),
+            geometry=_trapezoid_geometry(
+                first.z0,
+                total.v,
+                first.bottom.v,
+                first.slope_l.v + first.slope_r.v,
+            ),
+        )
+
+
 def backfill_layers(
     pp, pf, ad: AtlasDims, size_h: Dim, depth: Dim, cushion_name: str
 ) -> list[tuple[str, Dim, str]]:
     """分层回填列表（旧版 cal_groove 的 Backfill），返回 (定额键, 层厚, 说明)。
 
-    换填层 / 垫层厚度取自 ``pf``（地基原则），坞膀与覆土的材质取自 ``pp``
-    （挖填降水原则，v10 起挖填类型不再随左右围护分侧）。管顶以上那一层的
-    厚度取 ``pp.cover_h``（cm，用户自定义；0 = 正好至管顶标高），不再固定 50cm。
+    换填层 / 垫层厚度取自 ``pf``（地基原则），下坞塝 / 上坞塝 / 管顶回填 /
+    回填土四种材质各自取自 ``pp``（挖填降水原则，互不约束）；管顶回填层的
+    厚度取 ``pp.cover_h``（cm，用户自定义，默认 50，0 = 没有这一层）。
+
+    零厚度层（例如管顶回填高度填 0）不进入分层列表：否则会在回填表里留下
+    一条没有工程量的材质行，也会挡住相邻同材质层的合并。
     """
     layers: list[tuple[str, Dim, str]] = []
     # 分层高度编号：从下往上 1、2、3…（H1、H2…）；整个槽的总高度是 H
     order = 0
     for replacement in reversed(list(pf.replacements)):
+        h = mm(replacement.h)
+        if h.v <= 0:
+            continue
         order += 1
-        h = mm(replacement.h).named(
-            "换填层厚",
-            f"地基原则·换填 {replacement.name}",
-            role="layer_height",
-            order=order,
+        h = h.named(
+            "换填层厚", f"地基原则·换填 {replacement.name}",
+            role="layer_height", order=order,
         )
         layers.append((f"换填|{replacement.name}|m3", h, f"换填 {replacement.name} {fmt(h.v)}m"))
     total = depth if depth.v >= 0 else mm(0.0)
     remaining = total - foundation_thickness(pf)
 
     # 垫层厚度 = C1 + C2：高度符号按分层编号（H1…），代入式里展开 C1 与 C2
-    order += 1
     height, remaining = min_h(ad.c1 + ad.c2, remaining)
-    height = height.named(
-        "垫层厚度", "垫层厚 C1 + 基础厚 C2", role="layer_height", order=order
-    )
-    layers.append((f"垫层|{cushion_name}|m3", height, "垫层"))
-    order += 1
+    if height.v > 0:
+        order += 1
+        height = height.named(
+            "垫层厚度", "垫层厚 C1 + 基础厚 C2", role="layer_height", order=order
+        )
+        layers.append((f"垫层|{cushion_name}|m3", height, "垫层"))
     height, remaining = min_h(size_h / 2 + (ad.t - ad.c2), remaining)
-    height = height.named(
-        "坞膀下半层厚",
-        "断面高/2 + (壁厚−基础厚)",
-        role="layer_height",
-        order=order,
-    )
-    layers.append((f"回填|{pp.dock_l}|m3", height, "坞膀下半"))
-    order += 1
+    if height.v > 0:
+        order += 1
+        height = height.named(
+            "坞膀下半层厚", "断面高/2 + (壁厚−基础厚)",
+            role="layer_height", order=order,
+        )
+        layers.append((f"回填|{pp.dock_l}|m3", height, "坞膀下半"))
     height, remaining = min_h(size_h / 2 + ad.t, remaining)
-    height = height.named(
-        "坞膀上半层厚", "断面高/2 + 壁厚", role="layer_height", order=order
-    )
-    layers.append((f"回填|{pp.dock_h}|m3", height, "坞膀上半"))
-    order += 1
-    # 管顶以上回填高度（cm → mm）：用户在「坞塝回填 = 至管顶」时填写
+    if height.v > 0:
+        order += 1
+        height = height.named(
+            "坞膀上半层厚", "断面高/2 + 壁厚", role="layer_height", order=order
+        )
+        layers.append((f"回填|{pp.dock_h}|m3", height, "坞膀上半"))
+    # 管顶回填高度（cm → mm）：用户在窗体上自定义，0 = 没有管顶回填层
     top_cm = cover_h_cm(pp)
     top_height = mm(top_cm * 10.0)
     height, remaining = min_h(top_height, remaining)
-    height = height.named(
-        "管顶以上层厚",
-        f"管顶以上回填 {fmt(top_cm)}cm",
-        role="layer_height",
-        order=order,
-    )
-    layers.append((f"回填|{pp.cover50}|m3", height, "管顶以上"))
+    if height.v > 0:
+        order += 1
+        height = height.named(
+            "管顶以上层厚",
+            f"管顶以上回填 {fmt(top_cm)}cm",
+            role="layer_height",
+            order=order,
+        )
+        layers.append((f"回填|{pp.cover50}|m3", height, "管顶以上"))
     cover = total - size_h - (foundation_thickness(pf) + ad.t * 2 + ad.c1) - top_height
-    order += 1
     height, remaining = min_h(cover, remaining)
-    height = height.named(
-        "覆土层厚",
-        "计算深度−断面高−基础厚度−管顶以上高度",
-        role="layer_height",
-        order=order,
-    )
-    layers.append((f"回填|{pp.cover}|m3", height, "覆土"))
+    if height.v > 0:
+        order += 1
+        height = height.named(
+            "覆土层厚",
+            "计算深度−断面高−基础厚度−管顶以上高度",
+            role="layer_height",
+            order=order,
+        )
+        layers.append((f"回填|{pp.cover}|m3", height, "覆土"))
     return layers
 
 
 def cover_h_cm(pp) -> float:
-    """挖填降水原则的管顶以上回填高度（cm）；缺失 / 非法值回退 50cm（旧版口径）。"""
+    """挖填降水原则的管顶回填高度（cm）；缺失 / 非法值回退 50cm（默认值）。"""
     try:
         value = float(getattr(pp, "cover_h", None))
     except (TypeError, ValueError):
@@ -277,6 +402,9 @@ def cal_groove(
     返回 False 表示没有产生任何土方（覆土不足 / 深度为 0）。
     挖填类型（开挖土质 / 回填材质）取自 ``pp``（挖填降水原则），垫层与
     换填取自 ``pf``（地基原则）——v10 起均不再挂在围护原则下。
+
+    回填分层按材质（定额键）合并：相邻且同材质的层并成一条大梯形，不同
+    材质仍分段计算；合并只在同一等坡、无切级平台的连续段内进行。
     """
     cushion_name = pf.cushions[0].name if pf.cushions else "中粗砂"
     layers = backfill_layers(pp, pf, ad, size_h, depth, cushion_name)
@@ -289,6 +417,7 @@ def cal_groove(
     current = mm(0.0)
     dig_key = f"开挖|{pp.excvt}|m3"
     dig_segments: list[_Segment] = []
+    fill_segments: list[_FillSegment] = []
     jump_pending = False
     # 层底宽编号：整个槽底 B 之后，每加宽一次依次 B1、B2…
     width_order = 1
@@ -326,14 +455,31 @@ def cal_groove(
                     area.area.kind, area.area.u, next_bottom, area.area.h
                 )
             geometry = _trapezoid_geometry(current.v, delta.v, bottom.v, slope.v * 2)
-            out.add(
-                key,
-                area.v,
-                area,
-                note,
-                tags=bottom.tags + delta.tags + slope.tags + next_bottom.tags,
-                geometry=geometry,
-            )
+            if key.startswith("回填|"):
+                # 回填先收集分段，循环后按材质合并；零厚度层不产生分段
+                if delta.v > 0:
+                    fill_segments.append(
+                        _FillSegment(
+                            key=key,
+                            bottom=bottom,
+                            height=delta,
+                            slope_l=slope,
+                            slope_r=slope,
+                            next_bottom=next_bottom,
+                            note=note,
+                            breaks_before=jump_pending,
+                            z0=current.v,
+                        )
+                    )
+            else:
+                out.add(
+                    key,
+                    area.v,
+                    area,
+                    note,
+                    tags=bottom.tags + delta.tags + slope.tags + next_bottom.tags,
+                    geometry=geometry,
+                )
             dig_segments.append(
                 _Segment(
                     bottom=bottom,
@@ -368,6 +514,9 @@ def cal_groove(
                     jump_pending = True  # 平台加宽处断开，不与上一段合并
             if current.v - target.v >= -0.0001:
                 break
+
+    # 回填 = 相邻同材质层的合并梯形（材质不同则保持分段）
+    _emit_fill_symmetric(out, fill_segments)
 
     # 挖方 = 各层梯形之和；等坡且无平台的连续段合并成一条梯形算式（可读性简化），
     # 说明取该段覆盖的分层范围（首层~末层，只有一层时就写该层）
@@ -523,6 +672,7 @@ def cal_groove_sided(
     每段梯形按 ``(2B+H*sL+H*sR)*H/2``，切级时平台加宽只加发生切级的一侧。
     挖填类型取 ``pp``（挖填降水原则，v10 起不再分侧）；垫层材质与基础参数取
     ``pf``（地基原则），材质名由 ``cushion_name`` 显式传入。
+    回填同样按材质合并相邻同材质层（左右坡度各自不变、无平台断点才合并）。
     """
     if cushion_name is None:
         cushion_name = pf.cushions[0].name if pf.cushions else "中粗砂"
@@ -538,6 +688,7 @@ def cal_groove_sided(
     current = mm(0.0)
     dig_key = f"开挖|{pp.excvt}|m3"
     dig_segments: list[_SideSegment] = []
+    fill_segments: list[_FillSegment] = []
     jump_pending = False
     width_order = 1
     for key, layer, note in layers:
@@ -578,14 +729,30 @@ def cal_groove_sided(
             geometry = _trapezoid_geometry(
                 current.v, delta.v, bottom.v, slope_l.v + slope_r.v
             )
-            out.add(
-                key,
-                area.v,
-                area,
-                note,
-                tags=bottom.tags + delta.tags + slope_l.tags + slope_r.tags + next_bottom.tags,
-                geometry=geometry,
-            )
+            if key.startswith("回填|"):
+                if delta.v > 0:
+                    fill_segments.append(
+                        _FillSegment(
+                            key=key,
+                            bottom=bottom,
+                            height=delta,
+                            slope_l=slope_l,
+                            slope_r=slope_r,
+                            next_bottom=next_bottom,
+                            note=note,
+                            breaks_before=jump_pending,
+                            z0=current.v,
+                        )
+                    )
+            else:
+                out.add(
+                    key,
+                    area.v,
+                    area,
+                    note,
+                    tags=bottom.tags + delta.tags + slope_l.tags + slope_r.tags + next_bottom.tags,
+                    geometry=geometry,
+                )
             dig_segments.append(
                 _SideSegment(
                     bottom=bottom,
@@ -632,6 +799,9 @@ def cal_groove_sided(
                     jump_pending = True
             if current.v - target.v >= -0.0001:
                 break
+
+    # 回填 = 相邻同材质层的合并梯形（左右坡相同且无平台断点才合并）
+    _emit_fill_sided(out, fill_segments)
 
     # 挖方 = 各段不对称梯形之和；(sL,sR) 相等且无平台断点的连续段合并成一条
     dig = out.add(dig_key, 0.0)

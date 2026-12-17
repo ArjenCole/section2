@@ -196,7 +196,7 @@ def tool_set_foundation_fields(arguments: dict) -> dict:
 
 
 def tool_set_precipitation_excavation(arguments: dict) -> dict:
-    """修改挖填降水原则的「挖填类型」字段（开挖土质 / 坞塝 / 覆土）。"""
+    """修改挖填降水原则的「挖填类型」字段（开挖土质 / 四层回填材质 / 管顶回填高度）。"""
     require_open()
     precipitation = find_principle("precipitation", arguments.get("name"))
     fields = {key: arguments[key] for key in _EXCAVATION_FIELDS if arguments.get(key) is not None}
@@ -423,7 +423,7 @@ def register(registry: ToolRegistry) -> None:
                 "dock_h": {"type": "string"}, "cover50": {"type": "string"},
                 "cover": {"type": "string"},
                 "cover_h": {"type": "number",
-                            "description": "管顶以上回填高度 cm（0 = 至管顶标高）"}},
+                            "description": "管顶回填高度 cm（默认 50，可为 0，不能为负）"}},
              "required": ["name"]},
             tool_create_precipitation,
         )
@@ -472,13 +472,14 @@ def register(registry: ToolRegistry) -> None:
     )
     registry.register(
         Tool(
-            "set_precipitation_excavation", "修改挖填降水原则的挖填类型字段（土质/坞塝/覆土/管顶以上高度）。写操作。",
+            "set_precipitation_excavation",
+            "修改挖填降水原则的挖填类型字段（开挖土质 / 下坞塝、上坞塝、管顶回填、回填土材质 / 管顶回填高度）。写操作。",
             {"type": "object", "properties": {
                 "name": {"type": "string"}, "excvt": {"type": "string"},
                 "dock_l": {"type": "string"}, "dock_h": {"type": "string"},
                 "cover50": {"type": "string"}, "cover": {"type": "string"},
                 "cover_h": {"type": "number",
-                            "description": "管顶以上回填高度 cm（0 = 至管顶标高）"}},
+                            "description": "管顶回填高度 cm（默认 50，可为 0，不能为负）"}},
              "required": ["name"]},
             tool_set_precipitation_excavation,
         )

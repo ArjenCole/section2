@@ -485,7 +485,7 @@ streamable_http_client` + `ClientSession`（`async with`）连接运行中桌面
 |---|---|---|---|---|
 | T36 | `list_principles` | 读 | `kind*` | `[{name, 引用计数}]`（引用计数帮助删除决策） |
 | T37 | `get_principle_detail` | 读 | `kind*`、`name*` | 按 kind 返回完整结构（见下） |
-| T38 | `create_enclosure` | 写 | `name*`、`excvt`（7 土质枚举）、`found_angle`、`con_found`、`dock_l`、`dock_h`（坞塝回填 3 种方式：至管顶 / 至管中心标高 / 至沟槽顶标高）、`cover50`、`cover`、`cover_h`（管顶以上回填高度 cm）、`cushions[{name,h_mm}]`（垫层，材质来自 Ei 库）、`works[{min_depth, cpnt_cat(Ei), stop_type(WSi), levels[{h 或 -1 均分, step_width, level_type(Ei)}]}]`（**整表提交**） | 全量创建（一次做完对话框所有步骤）；重名自动加后缀 |
+| T38 | `create_enclosure` | 写 | `name*`、`excvt`（7 土质枚举）、`found_angle`、`con_found`、`dock_l`、`dock_h`、`cover50`、`cover`（下坞塝 / 上坞塝 / 管顶回填 / 回填土材质，各自独立）、`cover_h`（管顶回填高度 cm，默认 50）、`cushions[{name,h_mm}]`（垫层，材质来自 Ei 库）、`works[{min_depth, cpnt_cat(Ei), stop_type(WSi), levels[{h 或 -1 均分, step_width, level_type(Ei)}]}]`（**整表提交**） | 全量创建（一次做完对话框所有步骤）；重名自动加后缀 |
 | T39 | `create_foundation` | 写 | `name*`、`replacements[{name,h_mm}]`、`component{group:"Fi", template_name, params{…}}`（可省略=不挂特殊地基） | |
 | T40 | `create_precipitation` | 写 | `name*`、`wells{湿土排水/轻型井点/喷射井点/大口井/深井:{enabled, elevation, gap, sides}}` | 存储格式 `elevation\|gap\|sides`（`format_precipitation` 现成语义） |
 | T41 | `create_width_principle` | 写 | `name*`、`mode*`(`"WorkWidth"`/`"B"`)、`items[]`（缺省=播种图集默认表） | `project_io.seed_width_tables` |
@@ -509,7 +509,7 @@ streamable_http_client` + `ClientSession`（`async with`）连接运行中桌面
 ```jsonc
 // kind="enclosure"
 { "name": "…", "excvt": "Ⅲ类土", "found_angle": 120, "con_found": true,
-  "dock_l": "…", "dock_h": "至管顶", "cover50": …, "cover": …, "cover_h": 50,
+  "dock_l": "…", "dock_h": "…", "cover50": "…", "cover": "…", "cover_h": 50,
   "cushions": [{"name": "碎石垫层", "h": 100}],
   "works": [ { "work_id": 1, "min_depth": 0, "cpnt_cat": "钢板桩",
       "stop_type": "…", "levels": [ {"h": 3, "step_width": 0.8,
@@ -520,7 +520,6 @@ streamable_http_client` + `ClientSession`（`async with`）连接运行中桌面
 // kind="precipitation"
 { "name": "…", "excvt": "Ⅲ类土", "dock_l": "中粗砂", "dock_h": "中粗砂",
   "cover50": "中粗砂", "cover": "素土", "cover_h": 50,
-  "dock_mode": "至管顶",  // 只读派生：至管顶 / 至管中心标高 / 至沟槽顶标高
   "wells": { "轻型井点": {"enabled": true, "elevation": 6, "gap": 1.2, "sides": 2}, … } }
 // kind="width"
 { "name": "…", "mode": "WorkWidth",

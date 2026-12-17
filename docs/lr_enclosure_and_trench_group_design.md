@@ -160,8 +160,9 @@ element 增列:
   group_id         -> trench_group.id   nullable；组内 order_no 即左右顺序
 
 （v10 起删除 ``excvt_side`` / ``foundation_side`` 两个取侧列：挖填类型归
-  挖填降水原则（``principle_precipitation.excvt/dock_l/dock_h/cover50/cover``，
-  v11 再加 ``cover_h``：管顶以上回填高度 cm，0 = 至管顶标高）、
+  挖填降水原则（``principle_precipitation.excvt/dock_l/dock_h/cover50/cover``
+  四层回填材质各自独立，v11 再加 ``cover_h``：管顶回填高度 cm，默认 50，
+  0 = 没有管顶回填层）、
   管道基础归地基原则（``principle_foundation.con_found/found_angle`` + 垫层表
   ``foundation_cushion``）。旧文件里的这两列读取时忽略。）
 

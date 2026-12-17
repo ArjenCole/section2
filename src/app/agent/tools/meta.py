@@ -6,7 +6,6 @@ from app.agent import context
 from app.agent.conventions import (
     CATEGORY_ENUM,
     CONVENTIONS_TEXT,
-    DOCK_CHOICES,
     EXCVT_CHOICES,
     PRECIPITATION_WELLS,
     PRINCIPLE_KINDS,
@@ -23,7 +22,6 @@ def tool_get_conventions(arguments: dict) -> dict:
             "categories": CATEGORY_ENUM,
             "principle_kinds": PRINCIPLE_KINDS,
             "excvt_choices": list(EXCVT_CHOICES),
-            "dock_choices": list(DOCK_CHOICES),
             "precipitation_wells": list(PRECIPITATION_WELLS),
             "width_pipe_types": list(WIDTH_PIPE_TYPES),
         },

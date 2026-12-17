@@ -350,7 +350,7 @@ def _dump_precipitation(item: PcpPrecipitation) -> dict:
         "dock_h": item.dock_h or "",
         "cover50": item.cover50 or "",
         "cover": item.cover or "",
-        # v11 新增：管顶以上回填高度 cm（「坞塝回填 = 至管顶」时用户填写）
+        # v11 新增：管顶回填高度 cm（默认 50，0 = 没有管顶回填层）
         "cover_h": float(item.cover_h if item.cover_h is not None else DOCK_COVER_H_DEFAULT),
     }
 
@@ -732,8 +732,9 @@ def _load_precipitation(session, data: dict, *, order_no: int, legacy_pe: dict |
     ``measures``，只有五个固定列（``"elevation|gap|sides"``）：读取时按**勾选的**
     井型转成措施行 + 默认公式（见 :func:`app.services.precipitation.measures_from_well_strings`）。
 
-    旧文件没有 ``cover_h``（v11 新增的管顶以上回填高度）：按四个材质字段反推——
-    旧版「至管顶标高」为 0cm，「至管顶50cm」及其余方式为 50cm。
+    旧文件没有 ``cover_h``（v11 新增的管顶回填高度）：按旧版四个材质字段反推——
+    旧版「至管顶标高」为 0cm，「至管顶50cm」及其余方式为 50cm。新文件总是写出
+    ``cover_h``，四层材质各自独立，不再由高度 / 材质反推回填方式。
     """
     from app.services.precipitation import measures_from_well_strings
 

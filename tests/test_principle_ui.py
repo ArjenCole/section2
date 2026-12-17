@@ -842,7 +842,10 @@ def test_precipitation_text_paragraph_and_excavation(qapp, project) -> None:
 
     pp = project_io.precipitations()[0]
     text = precipitation_text(pp)
-    assert text.startswith("基坑挖Ⅲ类土，坞塝采用中粗砂回填至管顶以上50cm，顶部采用素土回填；")
+    assert text.startswith(
+        "基坑挖Ⅲ类土，下坞塝采用中粗砂，上坞塝采用中粗砂，"
+        "管顶以上50cm采用中粗砂，回填土采用素土；"
+    )
     assert "沟槽深度0~3.5m采用湿土排水" in text
     assert "3.5~6m采用轻型井点降水" in text
     assert "10~15m采用大口径井点降水" in text
@@ -876,35 +879,43 @@ def test_precipitation_dialog_describe_follows_excavation_panel(qapp, project) -
     try:
         dialog.show()
         qapp.processEvents()
-        assert "基坑挖Ⅲ类土，坞塝采用中粗砂回填至管顶以上50cm" in dialog._describe.text()
+        assert (
+            "基坑挖Ⅲ类土，下坞塝采用中粗砂，上坞塝采用中粗砂，"
+            "管顶以上50cm采用中粗砂，回填土采用素土"
+        ) in dialog._describe.text()
         # 开挖类型变化 → 描述里的土质跟着变
         dialog._excvt.setCurrentText("Ⅳ类土")
         assert "基坑挖Ⅳ类土" in dialog._describe.text()
-        # 坞塝材质 / 顶部回填
-        dialog._dock_material.setText("碎石")
-        assert "坞塝采用碎石回填至管顶以上50cm" in dialog._describe.text()
+        # 四种回填材质各自独立，改哪个只影响哪一层
+        dialog._dock_l.setText("碎石")
+        assert "下坞塝采用碎石" in dialog._describe.text()
+        dialog._dock_h.setText("砂砾")
+        assert "上坞塝采用砂砾" in dialog._describe.text()
+        dialog._cover50.setText("黄土")
+        assert "管顶以上50cm采用黄土" in dialog._describe.text()
         dialog._cover.setText("黄土")
-        assert "顶部采用黄土回填" in dialog._describe.text()
-        # 「至管顶」时右侧出现管顶以上高度（cm）输入框，改数字即时改描述
-        assert dialog._dock_mode.currentText() == "至管顶"
+        assert "回填土采用黄土" in dialog._describe.text()
+        # 管顶回填高度文本框常驻，改数字即时改描述
         assert not dialog._cover_h.isHidden() and dialog._cover_h_unit.text() == "cm"
         dialog._cover_h.setText("30")
-        assert "坞塝采用碎石回填至管顶以上30cm，顶部采用黄土回填" in dialog._describe.text()
+        assert "管顶以上30cm采用黄土" in dialog._describe.text()
         dialog._cover_h.setText("0")
-        assert "坞塝采用碎石回填至管顶标高，顶部采用黄土回填" in dialog._describe.text()
-        # 其余方式：输入框隐藏，措辞回到管中心 / 沟槽顶
-        dialog._dock_mode.setCurrentText("至管中心标高")
-        assert dialog._cover_h.isHidden() and dialog._cover_h_unit.isHidden()
-        assert "回填至管中心标高，上部采用黄土回填" in dialog._describe.text()
-        dialog._dock_mode.setCurrentText("至沟槽顶标高")
-        assert "全部采用碎石回填至沟槽顶标高" in dialog._describe.text()
+        assert "管顶以上0cm采用黄土" in dialog._describe.text()
+        dialog._cover_h.setText("")
+        assert "管顶以上50cm采用黄土" in dialog._describe.text()
         # 井型表编辑仍然刷新降水段（两处来源共用一个标签）
         assert "沟槽深度0~3.5m采用湿土排水" in dialog._describe.text()
 
         # 取消：挖填类型的调整不落库，库内仍是默认值
         dialog.reject()
         pp = project_io.precipitations()[0]
-        assert pp.excvt == "Ⅲ类土" and pp.dock_l == "中粗砂" and pp.cover == "素土"
+        assert (
+            pp.excvt == "Ⅲ类土"
+            and pp.dock_l == "中粗砂"
+            and pp.dock_h == "中粗砂"
+            and pp.cover50 == "中粗砂"
+            and pp.cover == "素土"
+        )
         assert pp.cover_h == 50.0
     finally:
         dialog.close()

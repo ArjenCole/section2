@@ -368,35 +368,54 @@ def _found_pipe(info, pf, pp, ad: AtlasDims, out: QDict, bands=None) -> None:
     chord_height = outside.v / 2 - outside.v / 2 * math.cos(angle / 2 / 180 * math.pi)
     remain = remain - dim_min(remain, mm(chord_height * 1000.0))
 
-    # 管底自垫层顶（C1）起：坞膀扣弓形占下半管带、上半扣半圆占上半管带
-    add_dim(
-        out,
-        f"回填|{pp.dock_l}|m3",
-        Dim(
-            -(half_circle - _bow(outside.v, angle)),
-            f"PI()*{wrap(outside.e)}*{wrap(outside.e)}/8-({_bow_expr(outside, angle)})",
-            outside.tags + bow.tags,
-            outside.s * 2,
-        ),
-        "坞膀扣弓形",
-        geometry=_lower_half_minus_bow_polygon(
-            ad.c1.v, outside.v / 2.0, angle
-        ),
-    )
-    add_dim(
-        out,
-        f"回填|{pp.dock_h}|m3",
-        Dim(
-            -half_circle,
-            f"PI()*{wrap(outside.e)}*{wrap(outside.e)}/8",
+    # 管底自垫层顶（C1）起：坞膀扣弓形占下半管带、上半扣半圆占上半管带。
+    # 上、下坞塝同材质时两段扣减合并成一条管位占用（数值等于两段之和，
+    # 也正好是弓形弦线以上到管顶的整块管位），与同材质回填层的大梯形对应。
+    if pp.dock_l == pp.dock_h:
+        full_circle = Dim(
+            math.pi * outside.v * outside.v / 4.0,
+            f"PI()*{wrap(outside.e)}*{wrap(outside.e)}/4",
             outside.tags,
             outside.s * 2,
-        ),
-        "上半回填扣半圆",
-        geometry=_segment_polygon(
-            ad.c1.v, outside.v / 2.0, outside.v / 2.0, outside.v
-        ),
-    )
+        )
+        add_dim(
+            out,
+            f"回填|{pp.dock_l}|m3",
+            -(full_circle - bow),
+            "扣管位·弓形",
+            geometry=_segment_polygon(
+                ad.c1.v, outside.v / 2.0, chord_height, outside.v
+            ),
+        )
+    else:
+        add_dim(
+            out,
+            f"回填|{pp.dock_l}|m3",
+            Dim(
+                -(half_circle - _bow(outside.v, angle)),
+                f"PI()*{wrap(outside.e)}*{wrap(outside.e)}/8-({_bow_expr(outside, angle)})",
+                outside.tags + bow.tags,
+                outside.s * 2,
+            ),
+            "坞膀扣弓形",
+            geometry=_lower_half_minus_bow_polygon(
+                ad.c1.v, outside.v / 2.0, angle
+            ),
+        )
+        add_dim(
+            out,
+            f"回填|{pp.dock_h}|m3",
+            Dim(
+                -half_circle,
+                f"PI()*{wrap(outside.e)}*{wrap(outside.e)}/8",
+                outside.tags,
+                outside.s * 2,
+            ),
+            "上半回填扣半圆",
+            geometry=_segment_polygon(
+                ad.c1.v, outside.v / 2.0, outside.v / 2.0, outside.v
+            ),
+        )
 
 
 def _found_encased(info, pf, pp, ad: AtlasDims, out: QDict) -> None:

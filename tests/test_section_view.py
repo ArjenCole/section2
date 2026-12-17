@@ -183,7 +183,7 @@ def test_trench_scene_geometry(qapp, project_with_element) -> None:
 
 
 def test_trench_scene_follows_dock_cover_h(qapp, project_with_element) -> None:
-    """坞塝回填「至管顶」的 cm 数直接决定断面图上的管顶以上层厚。"""
+    """管顶回填高度的 cm 数直接决定断面图上的管顶以上层厚。"""
     from app.views.panels.section_view import _build_scene
 
     def scene_of():
@@ -964,6 +964,45 @@ def test_group_unified_layer_lines_span_trench(tmp_path) -> None:
     widest_unified = max(line[2] - line[0] for line in unified.layer_lines)
     widest_independent = max(line[2] - line[0] for line in independent.layer_lines)
     assert widest_unified > widest_independent
+
+
+def test_group_unified_layer_lines_follow_material_changes(tmp_path) -> None:
+    """统一回填标高下，材质不同的回填界面（管顶 / 管中心）也要画分界线。
+
+    下 / 上坞塝 / 管顶回填的材质各自独立后，管顶或管中心也可能是材质分界；
+    同材质时仍不画中间那条计算分层线。
+    """
+    from app.core.models import base as orm
+    from app.services import project_io
+    from app.viewmodels import unit_vm
+    from app.views.panels.section_view import _build_group_scene
+
+    group, _e1, _e2 = _group_pair_fixture(tmp_path, "统一回填材质分界")
+    unit_vm.update_group(group.id, backfill_mode="统一回填标高")
+    base_scene, hint = _build_group_scene(group.id, 640, 480)
+    assert hint == "" and base_scene is not None
+    base_ys = sorted({round(line[1], 9) for line in base_scene.layer_lines})
+
+    # 管顶回填换成碎石：管顶标高多一条材质分界线（碎石 / 素土分界仍在）
+    pp = project_io.precipitations()[0]
+    pp.cover50 = "碎石"
+    project_io.commit()
+    orm.session().expire_all()
+    scene, hint = _build_group_scene(group.id, 640, 480)
+    assert hint == "" and scene is not None
+    ys = sorted({round(line[1], 9) for line in scene.layer_lines})
+    assert len(ys) == len(base_ys) + 1
+
+    # 下坞塝换成砂砾（上坞塝 / 管顶回填仍为中粗砂）：管中心标高多一条分界线
+    pp = project_io.precipitations()[0]
+    pp.cover50 = "中粗砂"
+    pp.dock_l = "砂砾"
+    project_io.commit()
+    orm.session().expire_all()
+    scene, hint = _build_group_scene(group.id, 640, 480)
+    assert hint == "" and scene is not None
+    ys = sorted({round(line[1], 9) for line in scene.layer_lines})
+    assert len(ys) == len(base_ys) + 1
 
 
 def test_group_center_split_wall_at_center_midpoint(tmp_path) -> None:

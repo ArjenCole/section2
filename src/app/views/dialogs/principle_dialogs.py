@@ -23,6 +23,7 @@ FoundationEditDialog，复刻 FormPE / FormPF）与横条等处复用：
 
 from __future__ import annotations
 
+import math
 import re
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
@@ -52,11 +53,7 @@ from app.core.calc.groove import cover_h_cm
 from app.core.event_bus import bus
 from app.core.models import base as orm
 from app.core.models.models import (
-    DOCK_CENTER,
     DOCK_COVER_H_DEFAULT,
-    DOCK_MODES,
-    DOCK_TOP,
-    DOCK_TRENCH_TOP,
     GROOVE_WIDTH_B,
     GROOVE_WIDTH_WORK,
     PRECIPITATION_COLUMNS,
@@ -73,7 +70,6 @@ from app.core.models.models import (
     WidthItem,
     WIDTH_KIND_WORK,
     WIDTH_KIND_GROOVE_B,
-    dock_mode_of,
 )
 from app.services import project_io
 from app.services.precipitation import (
@@ -105,9 +101,6 @@ from app.views.widgets.table_width import fixed_width_behavior
 
 #: 「挖填类型」面板选项（原属围护原则窗体，v10 起并入挖填降水原则）
 _EXCVT_CHOICES = ("Ⅰ、Ⅱ类土", "Ⅲ类土", "Ⅳ类土", "松石", "次坚石", "普坚石", "特坚石")
-#: 「坞塝回填」下拉项（v11 起「至管顶50cm」与「至管顶标高」合并为「至管顶」，
-#: 管顶以上回填高度改由右侧输入框填写，见 PcpPrecipitation.cover_h）
-_DOCK_CHOICES = DOCK_MODES
 
 #: 面宽表按管径分档的四类管道（每类一张管径档表，从左到右）
 _WIDTH_DN_CATEGORIES = (
@@ -152,32 +145,31 @@ def describe_component(component: Component | None) -> str:
 
 def excavation_sentence(
     excvt: str,
-    dock: str,
+    dock_l: str,
+    dock_h: str,
+    cover50: str,
     cover: str,
-    mode: str,
     cover_h: float = DOCK_COVER_H_DEFAULT,
 ) -> str:
-    """按「坞塝回填」方式拼挖填方描述（编辑窗体实时预览与库内字段共用口径）。
+    """拼挖填方描述（编辑窗体实时预览与库内字段共用口径）。
 
-    至管顶：「坞塝采用 X 回填至管顶以上 Ncm，顶部采用 Y 回填」（N = 0 时写作
-    「回填至管顶标高」）；至管中心标高同理；至沟槽顶标高时全部同材质，
-    合并成一句。
+    下坞塝 / 上坞塝 / 管顶回填 / 回填土四种材质各自独立填写，管顶回填高度
+    取 cover_h（cm，默认 50，0 = 没有管顶回填层）。
     """
-    if mode == DOCK_TRENCH_TOP:
-        return f"基坑挖{excvt}，全部采用{dock}回填至沟槽顶标高"
-    if mode == DOCK_CENTER:
-        return f"基坑挖{excvt}，坞塝采用{dock}回填至管中心标高，上部采用{cover}回填"
-    target = "管顶标高" if cover_h <= 0 else f"管顶以上{cover_h:g}cm"
-    return f"基坑挖{excvt}，坞塝采用{dock}回填至{target}，顶部采用{cover}回填"
+    return (
+        f"基坑挖{excvt}，下坞塝采用{dock_l}，上坞塝采用{dock_h}，"
+        f"管顶以上{cover_h:g}cm采用{cover50}，回填土采用{cover}"
+    )
 
 
 def excavation_text(precipitation: PcpPrecipitation) -> str:
-    """挖填方描述：基坑开挖土质 + 坞塝 / 顶部回填（回填方式按库内字段反推）。"""
+    """挖填方描述：基坑开挖土质 + 四层回填材质 + 管顶回填高度。"""
     return excavation_sentence(
         precipitation.excvt,
         precipitation.dock_l,
+        precipitation.dock_h,
+        precipitation.cover50,
         precipitation.cover,
-        dock_mode_of(precipitation),
         cover_h_cm(precipitation),
     )
 
@@ -1742,8 +1734,11 @@ class _MeasureTable(CellFillTable):
 class PrecipitationEditDialog(FramelessDialog):
     """挖填降水原则编辑（旧版 FormPrecipitation，v4 起独立成原则）。
 
-    v10 起「挖填类型」面板（开挖类型 / 坞塝材质 / 坞塝回填 / 顶部回填，原属
-    围护原则窗体）并入本窗体，与措施面板左右布置。
+    v10 起「挖填类型」面板（开挖类型 / 回填材质，原属围护原则窗体）并入本
+    窗体，与措施面板左右布置。回填不再用「坞塝回填」下拉框限定组合：下坞塝
+    （垫层顶→管中心）、上坞塝（管中心→管顶）、管顶回填（管顶以上）、回填土
+    四层的材质各自独立填写，管顶回填高度用常驻文本框填写（cm，默认 50，
+    可以填 0，不能为负）；计算时相邻同材质层合并成一条梯形。
 
     v13 起措施表与围护做法表同构：埋深 / 范围 / 降水措施（下拉框）/ 公式描述，
     行可自由增删（表头「+」或 Insert 插到选中行下方、行尾「-」或 Delete 删行；
@@ -1763,9 +1758,6 @@ class PrecipitationEditDialog(FramelessDialog):
     落库）；措施表定高为 6 行（_fit_panel_heights），行数再多就在表格内部纵向
     滚动，窗体高度运行中不变；两面板下缘对齐。
 
-    v11 起「坞塝回填」的「至管顶50cm」与「至管顶标高」合并为「至管顶」：
-    选中时下拉框变短、右侧出现管顶以上高度（cm）输入框，填多少 cm 就按多少
-    cm 回填（0 = 正好至管顶标高），工程量与断面图都按这个数计算。
     """
 
     _COL_DEPTH, _COL_RANGE, _COL_CAT, _COL_DESC = range(4)
@@ -1937,52 +1929,52 @@ class PrecipitationEditDialog(FramelessDialog):
     def _build_excavation_box(self) -> QGroupBox:
         """「挖填类型」面板（原属围护原则窗体，v10 起并入本原则）。
 
-        四个选项任一变化都即时刷新下方总结文字（_excavation_changed），
-        不等「确认」落库——编辑期间只写会话，预览用面板当前值。
-        「坞塝回填 = 至管顶」时下拉框变短，右侧让出管顶以上高度（cm）输入框，
-        用户填多少 cm 就按多少 cm 回填（0 = 正好至管顶标高）；选其他选项时
-        输入框隐藏，下拉框撑满整行，与上方「坞塝材质」输入框一样宽。
+        下坞塝 / 上坞塝 / 管顶回填 / 回填土四种材质各自独立填写，管顶回填
+        高度常驻显示（cm，默认 50，可为 0，不能为负）。任一选项变化都即时
+        刷新下方总结文字（_excavation_changed），不等「确认」落库——编辑期间
+        只写会话，预览用面板当前值。
         """
         box = QGroupBox("挖填类型")
         form = QFormLayout(box)
         self._excvt = QComboBox()
         self._excvt.addItems(_EXCVT_CHOICES)
-        self._dock_material = QLineEdit()
-        self._dock_mode = QComboBox()
-        self._dock_mode.addItems(_DOCK_CHOICES)
+        self._dock_l = QLineEdit()
+        self._dock_h = QLineEdit()
+        self._cover50 = QLineEdit()
+        self._cover = QLineEdit()
 
-        # 坞塝回填一行：下拉框 + （至管顶时）管顶以上高度 + cm
-        dock_row = QWidget()
-        dock_layout = QHBoxLayout(dock_row)
-        dock_layout.setContentsMargins(0, 0, 0, 0)
-        dock_layout.setSpacing(4)
-        dock_layout.addWidget(self._dock_mode, 1)
+        # 管顶回填高度一行：常驻文本框 + cm（不再随「坞塝回填」方式显示 / 隐藏）
+        cover_h_row = QWidget()
+        cover_h_layout = QHBoxLayout(cover_h_row)
+        cover_h_layout.setContentsMargins(0, 0, 0, 0)
+        cover_h_layout.setSpacing(4)
         self._cover_h = QLineEdit()
-        self._cover_h.setFixedWidth(64)
-        self._cover_h.setPlaceholderText("0")
+        self._cover_h.setFixedWidth(80)
+        self._cover_h.setPlaceholderText("50")
         self._cover_h.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self._cover_h.setToolTip("回填至管顶以上多少 cm（0 = 正好回填至管顶标高）")
+        self._cover_h.setToolTip(
+            "管顶回填高度 cm（默认 50，可填 0；不能为负）"
+        )
         self._cover_h.setValidator(QDoubleValidator(0.0, 10000.0, 2, self._cover_h))
         self._cover_h_unit = QLabel("cm")
-        dock_layout.addWidget(self._cover_h)
-        dock_layout.addWidget(self._cover_h_unit)
-        # 行最小宽度锁死为「输入框可见」时的行宽（构建期 cover_h 尚未隐藏）：
-        # 切换至管顶 / 其他时窗体最小宽度不变，窗体宽度因此不跳动。行本身始终
-        # 撑满字段列——非至管顶时下拉框独占整行，与「坞塝材质」输入框等宽；
-        # 至管顶时下拉框 + 输入框 + cm 合计占满同一宽度，右缘对齐。
-        dock_row.ensurePolished()
-        dock_row.setMinimumWidth(dock_row.sizeHint().width())
+        cover_h_layout.addWidget(self._cover_h)
+        cover_h_layout.addWidget(self._cover_h_unit)
+        cover_h_layout.addStretch(1)
 
-        self._cover = QLineEdit()
+        # 兼容旧属性名（旧测试 / 旧代码把下坞塝材质叫 _dock_material）
+        self._dock_material = self._dock_l
         form.addRow("开挖类型", self._excvt)
-        form.addRow("坞塝材质", self._dock_material)
-        form.addRow("坞塝回填", dock_row)
-        form.addRow("顶部回填", self._cover)
+        form.addRow("下坞塝材质", self._dock_l)
+        form.addRow("上坞塝材质", self._dock_h)
+        form.addRow("管顶回填材质", self._cover50)
+        form.addRow("管顶回填高度", cover_h_row)
+        form.addRow("回填土材质", self._cover)
         self._excvt.currentTextChanged.connect(self._excavation_changed)
-        self._dock_material.textChanged.connect(self._excavation_changed)
-        self._dock_mode.currentTextChanged.connect(self._excavation_changed)
+        self._dock_l.textChanged.connect(self._excavation_changed)
+        self._dock_h.textChanged.connect(self._excavation_changed)
+        self._cover50.textChanged.connect(self._excavation_changed)
         self._cover_h.textChanged.connect(self._excavation_changed)
         self._cover.textChanged.connect(self._excavation_changed)
         return box
@@ -1991,32 +1983,29 @@ class PrecipitationEditDialog(FramelessDialog):
         """挖填类型面板选项变化：总结文字实时跟随（装填期间跳过）。"""
         if self._loading:
             return
-        self._update_cover_h_visible()
         self._update_describe()
 
-    def _update_cover_h_visible(self) -> None:
-        """「至管顶」才显示管顶以上高度输入框（其余方式的该层厚度沿用原值）。"""
-        visible = self._dock_mode.currentText() == DOCK_TOP
-        self._cover_h.setVisible(visible)
-        self._cover_h_unit.setVisible(visible)
-
     def _cover_h_value(self) -> float:
-        """管顶以上回填高度（cm）：空按 0、非数字按 0（确认时另有校验）。"""
+        """管顶回填高度（cm）：空 / 非数字按默认 50（确认时另有校验）。"""
         text = self._cover_h.text().strip()
         if not text:
-            return 0.0
+            return DOCK_COVER_H_DEFAULT
         try:
-            return max(float(text), 0.0)
+            value = float(text)
         except ValueError:
+            return DOCK_COVER_H_DEFAULT
+        if not math.isfinite(value) or value < 0:
             return 0.0
+        return value
 
     def _excavation_preview(self) -> str:
-        """按面板当前取值拼挖填方描述（回填方式与管顶以上高度取面板当前值）。"""
+        """按面板当前取值拼挖填方描述（四层材质与管顶回填高度取面板当前值）。"""
         return excavation_sentence(
             self._excvt.currentText(),
-            self._dock_material.text().strip(),
+            self._dock_l.text().strip(),
+            self._dock_h.text().strip(),
+            self._cover50.text().strip(),
             self._cover.text().strip(),
-            self._dock_mode.currentText(),
             self._cover_h_value(),
         )
 
@@ -2065,16 +2054,13 @@ class PrecipitationEditDialog(FramelessDialog):
         self._loading = True
         try:
             self._name.setText(precipitation.name)
-            # 挖填类型面板回填（CBOdock 反向映射，同原围护原则窗体 FlashDetail：
-            # 至沟槽顶标高时顶部回填强制“素土”）
+            # 挖填类型面板回填：四层材质各自独立，不再由「坞塝回填」方式反推
             self._excvt.setCurrentText(precipitation.excvt)
-            self._dock_material.setText(precipitation.dock_l)
+            self._dock_l.setText(precipitation.dock_l)
+            self._dock_h.setText(precipitation.dock_h)
+            self._cover50.setText(precipitation.cover50)
             self._cover.setText(precipitation.cover)
-            mode = dock_mode_of(precipitation)
-            self._dock_mode.setCurrentText(mode)
             self._cover_h.setText(f"{cover_h_cm(precipitation):g}")
-            if mode == DOCK_TRENCH_TOP:
-                self._cover.setText("素土")
 
             measures = precipitation.measures_sorted()
             table = self._table
@@ -2123,7 +2109,6 @@ class PrecipitationEditDialog(FramelessDialog):
             self._table.resizeColumnToContents(column)
         # 埋深 / 范围是同一段区间的两个端点：合并表头下取等宽
         self._depth_range_header.equalize_widths()
-        self._update_cover_h_visible()  # 装填期间跳过信号，这里补一次可见性
         self._describe_change()
         if self.isVisible():
             self._fit_panel_heights()
@@ -2376,38 +2361,44 @@ class PrecipitationEditDialog(FramelessDialog):
             # 挖填类型走 principle_edit.apply_precipitation_excavation（与 AI 工具同路径）
             from app.services.principle_edit import apply_precipitation_excavation
 
-            dock_mode = self._dock_mode.currentText()
-            dock = self._dock_material.text().strip()
+            dock_l = self._dock_l.text().strip()
+            dock_h = self._dock_h.text().strip()
+            cover50 = self._cover50.text().strip()
             cover = self._cover.text().strip()
-            fields: dict = {
-                "excvt": self._excvt.currentText(),
-                "dock_l": dock,
-            }
-            # GetDetailFormFm 原版映射；v11 起「至管顶」按用户填写的 cm 回填
-            if dock_mode == DOCK_TOP:
-                text = self._cover_h.text().strip()
+            if not all((dock_l, dock_h, cover50, cover)):
+                FramelessMessageBox.warning(
+                    self, "提示", "请填写下坞塝、上坞塝、管顶回填和回填土材质。"
+                )
+                return
+            text = self._cover_h.text().strip()
+            if text:
                 try:
-                    cover_h = max(float(text), 0.0) if text else 0.0
+                    cover_h = float(text)
                 except ValueError:
                     FramelessMessageBox.warning(
-                        self, "提示", "管顶以上回填高度需为数字（cm）。"
+                        self, "提示", "管顶回填高度需为数字（cm）。"
                     )
                     return
-                fields.update(
-                    {
-                        "cover_h": cover_h,
-                        "dock_h": dock,
-                        # 0cm：管顶以上没有回填层，材质随覆土（旧版「至管顶标高」口径）
-                        "cover50": dock if cover_h > 0 else cover,
-                        "cover": cover,
-                    }
-                )
-            elif dock_mode == DOCK_CENTER:
-                fields.update(
-                    {"dock_h": cover, "cover50": cover, "cover": cover}
-                )
-            else:  # 至沟槽顶标高
-                fields.update({"dock_h": dock, "cover50": dock, "cover": dock})
+                if not math.isfinite(cover_h):
+                    FramelessMessageBox.warning(
+                        self, "提示", "管顶回填高度需为数字（cm）。"
+                    )
+                    return
+                if cover_h < 0:
+                    FramelessMessageBox.warning(
+                        self, "提示", "管顶回填高度不能为负数（cm）。"
+                    )
+                    return
+            else:
+                cover_h = DOCK_COVER_H_DEFAULT
+            fields: dict = {
+                "excvt": self._excvt.currentText(),
+                "dock_l": dock_l,
+                "dock_h": dock_h,
+                "cover50": cover50,
+                "cover": cover,
+                "cover_h": cover_h,
+            }
             apply_precipitation_excavation(precipitation.id, fields)
         project_io.commit()  # 本次编辑（措施行 / 公式构件 + 挖填类型）在此统一落库
         bus().principle_changed.emit()

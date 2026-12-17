@@ -224,6 +224,25 @@ def test_lr_excvt_and_foundation_from_pp_and_pf(project) -> None:
     )
 
 
+def test_lr_merges_same_material_backfill_layers(project) -> None:
+    """左右分设路径同样把相邻同材质回填层合并成一条大梯形。"""
+    pe = _make_enclosure("分设合并材质", "放坡", slope=0.5)
+    element_id = _make_lr(
+        _element("分设合并", depth="2.5+0.3", amount="100", pe_name=pe.name),
+        pe.name,
+        pe.name,
+    )
+    result = _compute(element_id)
+    sand = result.get("回填|中粗砂|m3")
+    assert sand is not None
+    positive = [term for term in sand.terms if term.value > 0]
+    assert len(positive) == 1, [term.note for term in positive]
+    assert "坞膀下半" in positive[0].note and "管顶以上" in positive[0].note
+    assert positive[0].geometry[0] == pytest.approx((130 + 182) / 1000.0)
+    assert positive[0].geometry[1] == pytest.approx((130 + 730) / 1000.0 + 0.5)
+    assert [term.note for term in sand.terms if term.value < 0] == ["扣管位·弓形"]
+
+
 # --------------------------------------------------------------------------- #
 # 合槽编组：计算
 # --------------------------------------------------------------------------- #

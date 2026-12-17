@@ -1204,13 +1204,28 @@ def _build_group_scene(
                 )
                 if take:
                     best[role] = elevation
-        # 只画材质分界：垫层顶 / 管顶以上（含换填）。坞膀下半顶（≈管中心
-        # 标高）与坞膀上半顶（≈管顶标高）只是计算分层界面，不画
+        # 只画真正的材质分界：相邻两层的定额键（材质）不同才画。下 / 上坞塝
+        # 与管顶回填的材质现在各自独立——同为中粗砂时不画中间的计算分层线，
+        # 材质不同时（如管中心处上、下坞塝材质不同）必须画出来。
+        material_roles: set[tuple[str, int]] = set()
+        for layers in member_layers:
+            positive = [
+                (role, key)
+                for role, (key, layer, _note) in zip(
+                    groove.layer_roles(layers), layers
+                )
+                if layer.v > 0
+            ]
+            for (role_below, key_below), (_role_above, key_above) in zip(
+                positive, positive[1:]
+            ):
+                if key_below != key_above:
+                    material_roles.add(role_below)
         selected = sorted(
             {
                 round(value, 9)
-                for (base, _occurrence), value in best.items()
-                if not base.startswith("坞膀")
+                for role, value in best.items()
+                if role in material_roles
             }
         )
         for depth_u in selected:
