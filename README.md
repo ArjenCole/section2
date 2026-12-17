@@ -96,7 +96,7 @@ src/app/
 ├── mcp_server/        MCP 适配层 / Server / 鉴权 / GUI 生命周期 / CLI（section2-mcp）
 └── resources/         QSS 主题、图集 xlsx、构件库、字体/图标/logo
 tests/                 单元测试（工程文件、算式、计算对拍、旧档迁移、界面行为）
-docs/                  架构与设计说明
+docs/                  架构与设计说明、内置数据的原始基础资料（source_data/）
 ```
 
 ## 运行方式
